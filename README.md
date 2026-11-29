@@ -26,7 +26,7 @@ report with a better answer for every question.
 | **Profile & resume** | Upload a PDF. It's read into an editable profile: roles, projects, skills, education. |
 | **Job description** | Paste any job post. It extracts the title, level, must-haves, nice-to-haves and what an interviewer would probe. |
 | **Presets and custom interviews** | Easy, Standard and Hard built in, plus your own saved presets: difficulty, number of topics, follow-ups per topic, time per answer, question types (technical, your projects, system design, behavioural), focus areas and an optional warm-up. Any preset can be tweaked for a single interview. |
-| **Interview room** | The AI speaks each question, you answer by voice (transcribed locally with Whisper) or by typing, with a timer, a camera preview and progress. |
+| **Interview room** | The AI speaks each question, you answer by voice (transcribed locally with Whisper) or by typing, with a timer, a camera preview and progress. Before each new question it reacts briefly and neutrally ("Thanks, that's clear."), and if you go quiet for 15 seconds it checks in and offers to repeat the question. |
 | **Report** | A score out of 100; per answer: relevance, depth, specificity and clarity (1–5), a strength, what to improve and a stronger answer. |
 | **Dashboard and history** | Every interview is saved: score trend, averages per criterion, weakest and strongest topics, focus areas. |
 

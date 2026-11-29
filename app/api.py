@@ -159,8 +159,8 @@ def stats() -> dict:
         "criteria": {c: avg(v) for c, v in crit.items()},
         "by_mode": {m: sum(1 for d in done if d["mode"] == m) for m in MODES},
         # weakest from the bottom half, strongest from the top half, so a topic never shows in both lists
-        "weakest_topics": topics[: min(4, (len(topics) + 1) // 2)],
-        "strongest_topics": topics[(len(topics) + 1) // 2 :][::-1][:4],
+        "weakest_topics": topics[: min(10, (len(topics) + 1) // 2)],  # the page shows about 5, then scrolls
+        "strongest_topics": topics[(len(topics) + 1) // 2 :][::-1][:10],
         "latest_focus": (latest or {}).get("result", {}).get("report", {}).get("focus_areas", []),
     }
 

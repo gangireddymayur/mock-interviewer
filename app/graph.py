@@ -46,6 +46,7 @@ class InterviewState(TypedDict, total=False):
     question_kind: str  # "main" or "follow_up"
     turns: Annotated[list[dict], operator.add]  # nodes return new turns; LangGraph appends them
     next: str
+    ack: str  # the interviewer's short reaction to the last answer, said before the next question
     done: bool
 
 
@@ -95,7 +96,8 @@ def plan_topics(state: InterviewState) -> dict:
         ]
     )
     topics = [t.strip() for t in out.topics if t.strip()][:n] or ["Relevant experience"]
-    return {"topics": ([WARM_UP] if s["warm_up"] else []) + topics, "topic_index": 0, "followups_used": 0, "turns": [], "done": False}
+    return {"topics": ([WARM_UP] if s["warm_up"] else []) + topics, "topic_index": 0, "followups_used": 0, "turns": [],
+            "done": False, "ack": ""}
 
 
 def write_question(state: InterviewState) -> dict:
@@ -144,6 +146,7 @@ def wait_for_answer(state: InterviewState) -> dict:
             "number": len(state.get("turns", [])) + 1,
             "topic_number": state["topic_index"] + 1,
             "topic_count": len(topics),
+            "ack": state.get("ack", ""),
         }
     )
     turn = {
@@ -158,9 +161,14 @@ def wait_for_answer(state: InterviewState) -> dict:
 def decide(state: InterviewState) -> dict:
     last = state["turns"][-1]
     max_followups = _settings(state)["followups"]
-    next_topic = {"topic_index": state["topic_index"] + 1, "followups_used": 0, "next": "next_topic"}
-    if last["topic"] == WARM_UP or state["followups_used"] >= max_followups or len(last["answer"].split()) < 4:
-        return next_topic
+    next_topic = {"topic_index": state["topic_index"] + 1, "followups_used": 0, "next": "next_topic", "ack": "Thanks."}
+    # code rules first, each with a fixed, neutral reaction (no model call needed)
+    if last["topic"] == WARM_UP:
+        return next_topic | {"ack": "Thanks for the introduction."}
+    if len(last["answer"].split()) < 4:
+        return next_topic | {"ack": "That's okay, let's move on."}
+    if state["followups_used"] >= max_followups:
+        return next_topic | {"ack": "Okay, thank you."}
 
     llm = get_llm(0.3).with_structured_output(Decision)
     out = llm.invoke(
@@ -176,15 +184,26 @@ def decide(state: InterviewState) -> dict:
             ),
         ]
     )
+    ack = _short_ack(out.acknowledgement)
     follow_up = _one_question(out.follow_up_question)
     if out.action == "follow_up" and follow_up:
         return {
+            "ack": ack,
             "current_question": follow_up,
             "question_kind": "follow_up",
             "followups_used": state["followups_used"] + 1,
             "next": "follow_up",
         }
-    return next_topic
+    return next_topic | {"ack": ack}
+
+
+def _short_ack(text: str) -> str:
+    """Keep the reaction short and neutral: one sentence, no question, no long praise."""
+    text = (text or "").strip().split("?")[0].strip()
+    first = text.split(". ")[0].strip()
+    if not first or len(first.split()) > 12:
+        return "Thanks."
+    return first if first.endswith((".", "!")) else first + "."
 
 
 def route(state: InterviewState) -> str:

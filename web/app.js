@@ -109,8 +109,8 @@ function trendChart(points) {
   </svg>`;
 }
 
-const hbars = (rows, max = 5) => rows.map(([name, v]) =>
-  `<div class="hbar"><span class="name" title="${esc(name)}">${esc(name)}</span><div class="track"><div style="width:${((v || 0) / max) * 100}%"></div></div><b>${v == null ? "–" : v.toFixed(1)}</b></div>`).join("");
+const hbars = (rows, max = 5, whole = false) => rows.map(([name, v]) =>
+  `<div class="hbar"><span class="name" title="${esc(name)}">${esc(name)}</span><div class="track"><div style="width:${((v || 0) / max) * 100}%"></div></div><b>${v == null ? "–" : whole ? v : v.toFixed(1)}</b></div>`).join("");
 
 async function dashboard() {
   app.innerHTML = loading("Loading your dashboard…");
@@ -139,9 +139,9 @@ async function dashboard() {
       </div>
     </div>
     <div class="grid grid-3" style="margin-top:16px">
-      <div class="card"><h3>Topics to practise</h3>${s.weakest_topics.length ? hbars(s.weakest_topics) : `<p class="muted">Nothing yet.</p>`}</div>
-      <div class="card"><h3>Your strongest topics</h3>${s.strongest_topics.length ? hbars(s.strongest_topics) : `<p class="muted">Nothing yet.</p>`}</div>
-      <div class="card"><h3>Focus from your last interview</h3>${s.latest_focus.length ? `<ul class="list">${s.latest_focus.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : `<p class="muted">Nothing yet.</p>`}</div>
+      <div class="card"><h3>Topics to practise</h3>${s.weakest_topics.length ? `<div class="scroll">${hbars(s.weakest_topics)}</div>` : `<p class="muted">Nothing yet.</p>`}</div>
+      <div class="card"><h3>Your strongest topics</h3>${s.strongest_topics.length ? `<div class="scroll">${hbars(s.strongest_topics)}</div>` : `<p class="muted">Nothing yet.</p>`}</div>
+      <div class="card"><h3>Focus from your last interview</h3>${s.latest_focus.length ? `<div class="scroll"><ul class="list">${s.latest_focus.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : `<p class="muted">Nothing yet.</p>`}</div>
     </div>
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card">
@@ -152,7 +152,7 @@ async function dashboard() {
         : `<p class="muted" style="margin-top:10px">No resume yet. <a href="#/profile">Add one</a>.</p>`}
       </div>
       <div class="card"><h3>Practice by mode</h3>
-        ${hbars(["easy", "standard", "hard"].map((m) => [m[0].toUpperCase() + m.slice(1), s.by_mode?.[m] || 0]), Math.max(1, ...Object.values(s.by_mode || { x: 1 })))}
+        ${hbars(["easy", "standard", "hard"].map((m) => [m[0].toUpperCase() + m.slice(1), s.by_mode?.[m] || 0]), Math.max(1, ...Object.values(s.by_mode || { x: 1 })), true)}
         <p class="faint" style="margin-top:10px">Try a Hard interview once your Standard scores are above 70.</p>
       </div>
     </div>`;
@@ -660,6 +660,7 @@ async function roomView(id) {
       <div class="room-main">
         <div class="orb-wrap"><div class="orb idle" id="orb"><div class="ring" id="ring"></div><div class="ring2"></div><div class="core">AI</div></div></div>
         <div class="panel">
+          <div class="ack" id="ack" hidden></div>
           <div class="qmeta" id="qmeta"></div>
           <div class="question" id="question"></div>
           <div id="controls"></div>
@@ -673,6 +674,7 @@ async function roomView(id) {
 
   // --- media: camera preview, microphone level, recording
   let stream = null, audioCtx = null, analyser = null, rafId = 0, recorder = null, chunks = [], audioEl = null;
+  let lastActivity = Date.now(), nudges = 0, aiSpeaking = false;  // for "are you stuck?" nudges
   const started = Date.now();
   const clockIv = setInterval(() => ($("#clock").textContent = mmss((Date.now() - started) / 1000)), 1000);
   let answerIv = 0;
@@ -690,6 +692,7 @@ async function roomView(id) {
           analyser.getByteTimeDomainData(data);
           let peak = 0; for (const x of data) peak = Math.max(peak, Math.abs(x - 128));
           const lvl = Math.min(1, peak / 60);
+          if (lvl > 0.15 && !aiSpeaking) lastActivity = Date.now();
           $("#lvl") && ($("#lvl").style.width = `${lvl * 100}%`);
           if ($("#orb")?.classList.contains("listening")) $("#ring").style.transform = `scale(${1 + lvl * 0.22})`;
           rafId = requestAnimationFrame(loop);
@@ -707,6 +710,8 @@ async function roomView(id) {
 
   async function speak(text) {
     if (!prefs.speak) return;
+    aiSpeaking = true;
+    const prev = $("#orb")?.className.replace("orb ", "") || "idle";
     setOrb("speaking");
     try {
       await new Promise((resolve, reject) => {
@@ -721,6 +726,18 @@ async function roomView(id) {
         speechSynthesis.speak(u); setTimeout(resolve, 20000);
       });
     }
+    aiSpeaking = false;
+    if (prev === "listening") setOrb("listening");
+  }
+
+  // say something while the candidate is answering: pause the recording so the AI's voice isn't transcribed
+  async function sayDuringAnswer(text) {
+    const n = $("#nudge"); if (n) { n.textContent = text; n.hidden = false; }
+    const rec = recorder && recorder.state === "recording" ? recorder : null;
+    rec?.pause();
+    await speak(text);
+    rec?.state === "paused" && rec.resume();
+    lastActivity = Date.now();
   }
 
   function showQuestion() {
@@ -735,11 +752,14 @@ async function roomView(id) {
 
   async function ask(first = false) {
     showQuestion();
+    const ackEl = $("#ack");
+    if (q.ack && !first) { ackEl.textContent = q.ack; ackEl.hidden = false; } else ackEl.hidden = true;
     status(`<span class="spinner"></span> ${first ? "Your interviewer is joining…" : "Asking…"}`);
     if (first) {
       const hello = `Hi${ctx.name ? " " + ctx.name : ""}. I'm your AI interviewer${ctx.title ? " for the " + ctx.title + " role" : ""}. This is a ${settings.label} interview with ${settings.topics} topics, and you'll have about ${Math.round(settings.answer_seconds / 60)} minutes for each answer. Let's begin.`;
       await speak(hello);
     }
+    if (q.ack && !first) await speak(q.ack);
     await speak(q.question);
     startAnswer();
   }
@@ -751,14 +771,17 @@ async function roomView(id) {
     $("#controls").innerHTML = typed
       ? `<textarea id="ans" class="answer-box" rows="6" placeholder="Type your answer…"></textarea>
          <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
-         <div class="row-between"><span class="faint"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit</span>
-         <div class="row"><button class="btn btn-ghost btn-sm" id="skip">Skip</button><button class="btn btn-primary" id="done">Submit answer</button></div></div>`
+         <div class="faint" style="margin-bottom:10px"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit</div>
+         <div class="row-between"><span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span><button class="btn btn-primary" id="done">Submit answer</button></div>
+         <div class="nudge" id="nudge" hidden></div>`
       : `<div class="status"><span class="rec"></span> Listening… speak your answer</div>
          <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
          <button class="btn btn-primary" style="width:100%" id="done">Done answering, continue</button>
-         <div class="row-between" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="type">Type instead</button><span class="faint"><span id="tleft">${mmss(left)}</span> left</span><button class="btn btn-ghost btn-sm" id="skip">Skip</button></div>`;
+         <div class="row-between" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="type">Type instead</button><span class="faint"><span id="tleft">${mmss(left)}</span> left</span><span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span></div>
+         <div class="nudge" id="nudge" hidden></div>`;
     if (typed) {
       const ta = $("#ans"); ta.focus();
+      ta.addEventListener("input", () => (lastActivity = Date.now()));
       ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) finish(); });
     } else {
       chunks = [];
@@ -769,6 +792,8 @@ async function roomView(id) {
     }
     $("#done").onclick = () => finish();
     $("#skip").onclick = () => { stopRecorder(); clearInterval(answerIv); submit(""); };
+    $("#repeat").onclick = () => sayDuringAnswer(q.question);
+    lastActivity = Date.now(); nudges = 0;
     clearInterval(answerIv);
     answerIv = setInterval(() => {
       left -= 1;
@@ -776,7 +801,11 @@ async function roomView(id) {
       bar.firstElementChild.style.width = `${(left / total) * 100}%`;
       bar.classList.toggle("low", left <= 20);
       $("#tleft").textContent = mmss(left);
-      if (left <= 0) { clearInterval(answerIv); toast("Time's up for this answer."); finish(); }
+      if (left <= 0) { clearInterval(answerIv); toast("Time's up for this answer."); finish(); return; }
+      // long silence (voice) or no typing: check in, like a person would
+      const quiet = (Date.now() - lastActivity) / 1000;
+      if (!aiSpeaking && nudges === 0 && quiet >= 15) { nudges = 1; sayDuringAnswer("Take your time. Would you like me to repeat the question?"); }
+      else if (!aiSpeaking && nudges === 1 && quiet >= 25) { nudges = 2; sayDuringAnswer("No problem if you're stuck. You can skip this one, or try with what you know."); }
     }, 1000);
   }
 
@@ -890,9 +919,9 @@ async function reportView(id) {
       </div>
     </div>
     <div class="grid grid-3" style="margin-top:16px">
-      <div class="card"><h3>What went well</h3><ul class="list">${list(rep.strengths)}</ul></div>
-      <div class="card"><h3>Focus areas</h3><ul class="list">${list(rep.focus_areas)}</ul></div>
-      <div class="card"><h3>Practise next</h3><ul class="list">${list(rep.next_steps)}</ul></div>
+      <div class="card"><h3>What went well</h3><div class="scroll"><ul class="list">${list(rep.strengths)}</ul></div></div>
+      <div class="card"><h3>Focus areas</h3><div class="scroll"><ul class="list">${list(rep.focus_areas)}</ul></div></div>
+      <div class="card"><h3>Practise next</h3><div class="scroll"><ul class="list">${list(rep.next_steps)}</ul></div></div>
     </div>`}
     <h2 style="margin:28px 0 12px">Question by question</h2>
     ${turns.map((t, i) => {

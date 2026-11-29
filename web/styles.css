@@ -94,7 +94,7 @@ body.in-room .app { max-width: none; padding: 0; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 24px; }
 .card + .card { margin-top: 16px; }
 .grid > .card + .card, .choice > .card + .card { margin-top: 0; }  /* side by side: the grid gap does the spacing */
-.grid { display: grid; gap: 16px; align-items: start; }
+.grid { display: grid; gap: 16px; align-items: stretch; }  /* cards in a row share one height */
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -299,3 +299,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .check-chip input { accent-color: var(--accent); margin: 0; }
 .editor-card { background: var(--surface-2); box-shadow: none; }
 .mode .chips .chip { font-size: 12px; padding: 2px 8px; }
+
+/* interviewer's reaction and check-ins */
+.ack { font-size: 14px; color: var(--accent-text); background: rgba(238, 240, 255, 0.9); border: 1px solid #dfe2ff; border-radius: 10px; padding: 7px 12px; margin-bottom: 12px; display: inline-block; }
+.nudge { margin-top: 10px; font-size: 14px; color: #78350f; background: var(--amber-soft); border-radius: 10px; padding: 9px 12px; }
+
+/* long lists stay inside their card: about five items, then scroll */
+.scroll { max-height: 236px; overflow-y: auto; padding-right: 6px; margin-right: -6px; scrollbar-width: thin; }
+.scroll::-webkit-scrollbar { width: 6px; } .scroll::-webkit-scrollbar-thumb { background: #d9dcea; border-radius: 6px; }
+
+.nowrap { white-space: nowrap; }

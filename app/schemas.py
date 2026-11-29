@@ -63,6 +63,11 @@ class Decision(BaseModel):
     # and left the question empty (found in the first end-to-end run).
     action: Literal["follow_up", "next_topic"]
     reason: str = Field(description="One short sentence: why")
+    acknowledgement: str = Field(
+        description="What the interviewer says out loud before the next question: one short, natural, neutral "
+        "sentence like 'Thanks, that's clear.' or 'Okay, I see.' At most 10 words. Don't score, judge or praise "
+        "the answer, and don't ask a question here."
+    )
     follow_up_question: str = Field(
         description="If follow_up: exactly one question (one sentence, at most 30 words) about something "
         "the candidate said. If next_topic: an empty string."
