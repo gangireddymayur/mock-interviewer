@@ -10,7 +10,7 @@ const store = {  // per-tab state for the interview being set up
   get(k, d = null) { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true };
+const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true, voice_id: "" };
 const prefsStore = {  // settings remembered on this computer
   get() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("prefs") || "{}") }; } catch { return { ...DEFAULT_PREFS }; } },
   set(p) { try { localStorage.setItem("prefs", JSON.stringify(p)); } catch {} },
@@ -545,6 +545,7 @@ async function settingsView() {
       <div class="grid grid-2" style="margin-top:16px">
         <div class="card">
           <h3>Voice and camera</h3>
+          <div id="voice-picker" style="margin:10px 0 4px"></div>
           <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
           <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
           <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
@@ -554,7 +555,7 @@ async function settingsView() {
           <div class="stack" style="margin-top:12px">
             <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
             <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
-            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
+            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}${health.voice_engine === "kokoro" ? " (natural voice, runs locally)" : " (basic Mac voice)"}` : "Interviewer voice: your browser's voice"}</div>
             <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
           </div>
           <p class="faint" style="margin-top:14px">Your resume, interviews and reports are stored only on this computer, in the project's <code>data/</code> folder.</p>
@@ -589,8 +590,31 @@ async function settingsView() {
       if (card && !editing) { prefs.preset = card.dataset.preset; prefsStore.set(prefs); toast("Default preset saved"); draw(); }
     };
     ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
+    drawVoicePicker(prefs);
   };
   draw();
+}
+
+// choose the interviewer's voice and hear a sample
+async function drawVoicePicker(prefs) {
+  const box = $("#voice-picker"); if (!box) return;
+  let v; try { v = await api("/voices"); } catch { return; }
+  if (v.engine !== "kokoro") {
+    box.innerHTML = `<div class="faint">${v.engine === "say" ? "Using the basic Mac voice. For a much more natural voice, install the local neural voice (see the README)." : "Using your browser's voice."}</div>`;
+    return;
+  }
+  const cur = prefs.voice_id || v.default;
+  box.innerHTML = `<label class="field"><span>Interviewer voice</span>
+      <div class="row"><select id="voice-sel">${v.voices.map((x) => `<option value="${x.id}" ${x.id === cur ? "selected" : ""}>${esc(x.name)} · ${esc(x.description)}</option>`).join("")}</select>
+      <button class="btn btn-sm nowrap" id="voice-play">▶ Play sample</button></div></label>`;
+  let audio = null;
+  $("#voice-sel").onchange = (e) => { prefs.voice_id = e.target.value; prefsStore.set(prefs); toast("Voice saved"); $("#voice-play").click(); };
+  $("#voice-play").onclick = () => {
+    audio?.pause();
+    const sample = "Hi, I'm your interviewer today. Thanks for joining. To start, could you tell me a little about yourself?";
+    audio = new Audio(`/api/tts?text=${encodeURIComponent(sample)}&voice_id=${encodeURIComponent($("#voice-sel").value)}`);
+    audio.play().catch(() => toast("Couldn't play the sample."));
+  };
 }
 
 // ---------- new interview, step 3: setup ----------
@@ -633,7 +657,7 @@ async function setupView() {
           <div class="stack" style="margin-top:12px">
             <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
             <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
-            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
+            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}${health.voice_engine === "kokoro" ? " (natural voice, runs locally)" : " (basic Mac voice)"}` : "Interviewer voice: your browser's voice"}</div>
             <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
           </div>
         </div>
@@ -753,7 +777,7 @@ async function roomView(id) {
     setOrb("speaking");
     try {
       await new Promise((resolve, reject) => {
-        audioEl = new Audio(`/api/tts?text=${encodeURIComponent(text)}`);
+        audioEl = new Audio(`/api/tts?text=${encodeURIComponent(text)}${prefs.voice_id ? `&voice_id=${encodeURIComponent(prefs.voice_id)}` : ""}`);
         audioEl.onended = resolve; audioEl.onerror = reject;
         audioEl.play().catch(reject);
       });

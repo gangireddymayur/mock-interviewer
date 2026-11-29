@@ -80,7 +80,10 @@ and the script reports that correlation too.
 
 ### Voice, fully local
 
-- **Speaking**: the Mac's voices through `say` (Isha, Premium), cached as WAV; the browser's voice elsewhere.
+- **Speaking**: **Kokoro**, a small neural voice model (82M parameters, ONNX) that runs on the CPU at about 10x
+  real time, with 15 English voices to choose from in Settings (with a sample button) and short natural pauses
+  between sentences. It's far more natural than the Mac's built-in `say` voice, which stays as a fallback, then
+  the browser's voice. Get the model once with `bash scripts/get_voice.sh` (about 120 MB).
 - **Listening**: the browser records WebM/Opus, the server decodes it with PyAV and transcribes it with
   **faster-whisper** (`base.en`, int8 on CPU): about 0.3 s for a short answer once loaded.
 
@@ -108,11 +111,11 @@ ollama pull nomic-embed-text
 
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+bash scripts/get_voice.sh                       # the natural interviewer voice (about 120 MB, optional)
 .venv/bin/uvicorn app.api:app --port 8000
 ```
 
-Open **http://127.0.0.1:8000**. Chrome is recommended for the microphone. On a Mac, install the better voice in
-System Settings → Accessibility → Read & Speak (Isha, Premium), or set `VOICE` to another one.
+Open **http://127.0.0.1:8000**. Chrome is recommended for the microphone. Pick the interviewer's voice in Settings.
 
 | Setting | Default | |
 |---|---|---|
@@ -120,7 +123,8 @@ System Settings → Accessibility → Read & Speak (Isha, Premium), or set `VOIC
 | `SCORER_MODEL` | (same) | e.g. `qwen3:14b` for stricter scoring |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama on another machine or container |
 | `WHISPER_MODEL` | `base.en` | `small.en` is more accurate, slower |
-| `VOICE` | `Isha (Premium)` | any voice from `say -v '?'` |
+| `VOICE` | `af_heart` | the default Kokoro voice id (you can change it in Settings) |
+| `MAC_VOICE` | `Isha (Premium)` | the fallback voice when Kokoro isn't installed (macOS) |
 
 **Checks:**
 
@@ -141,7 +145,7 @@ describes ECS Fargate with an Ollama GPU instance. Neither has been run yet (no 
 | `app/extract.py` | Resume (PDF) → profile, job description → requirements |
 | `app/questions.py` | Question bank search with LlamaIndex |
 | `app/scoring.py` | Rubric scoring, the report, the "no invented experience" rule |
-| `app/voice.py` | Mac voice (text-to-speech), local Whisper (speech-to-text) |
+| `app/voice.py` | Kokoro neural voice (text-to-speech, Mac `say` fallback), local Whisper (speech-to-text) |
 | `app/db.py` | Saved profiles and interviews (SQLite) |
 | `app/api.py` | FastAPI: resume, job, interviews, history, stats, voice, and serving the web app |
 | `web/` | The web app: dashboard, interviews, profile, settings, interview room, report (no build step) |

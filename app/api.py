@@ -51,6 +51,7 @@ graph = build_graph(SqliteSaver(sqlite3.connect(ROOT / "data" / "checkpoints.db"
 async def lifespan(_app: FastAPI):
     db.init()
     voice.warm_up()  # load Whisper in the background so the first answer isn't slow
+    voice.warm_up_voice()
     threading.Thread(target=warm_questions, daemon=True).start()
     yield
 
@@ -96,7 +97,9 @@ def health() -> dict:
         "model": MODEL,
         "model_ready": any(m.startswith(MODEL) for m in models),
         "server_voice": voice.tts_available(),
-        "voice_name": voice.VOICE,
+        "voice_engine": voice.engine(),
+        "voice_name": voice.VOICES.get(voice.VOICE, (voice.MAC_VOICE,))[0] if voice.engine() == "kokoro" else voice.MAC_VOICE,
+        "default_voice": voice.VOICE,
         "speech_to_text": voice.WHISPER_SIZE,
     }
 
@@ -361,11 +364,17 @@ async def speech_to_text(file: UploadFile = File(...)) -> dict:
     return {"text": voice.transcribe(data, suffix)}
 
 
+@app.get("/api/voices")
+def voices() -> dict:
+    return {"engine": voice.engine(), "default": voice.VOICE,
+            "voices": [{"id": k, "name": v[0], "description": v[1]} for k, v in voice.VOICES.items()] if voice.engine() == "kokoro" else []}
+
+
 @app.get("/api/tts")
-def text_to_speech(text: str):
+def text_to_speech(text: str, voice_id: str | None = None):
     if not text.strip() or len(text) > 1000:
         raise HTTPException(400, "Text must be 1 to 1000 characters")
-    path = voice.speak_to_file(text)
+    path = voice.speak_to_file(text, voice_id)
     if not path:
         raise HTTPException(501, "No server voice on this system; the browser voice will be used")
     return FileResponse(path, media_type="audio/wav")
