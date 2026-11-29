@@ -50,8 +50,21 @@ class JobSpec(BaseModel):
 # ---------- running the interview ----------
 
 
+class Topic(BaseModel):
+    name: str = Field(description="Short topic name, 2 to 6 words")
+    type: Literal["technical", "projects", "system_design", "behavioral", "coding"]
+
+
 class Topics(BaseModel):
-    topics: list[str] = Field(description="Short interview topics (2 to 6 words each), most important first")
+    topics: list[Topic] = Field(description="Interview topics, most important first")
+
+
+class CodingTask(BaseModel):
+    question: str = Field(
+        description="The task as the interviewer would say it, 1 to 3 sentences: what the function must do, "
+        "with one small example of input and output"
+    )
+    starter_code: str = Field(description="Only the Python function signature with a docstring and 'pass', 3 to 5 lines")
 
 
 class Question(BaseModel):

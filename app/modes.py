@@ -21,14 +21,17 @@ QUESTION_TYPES = {
     "projects": "the candidate's own projects and experience on the resume",
     "system_design": "system design and architecture: designing a system, trade-offs, scaling",
     "behavioral": "behavioural questions: teamwork, ownership, conflict, mistakes, working with customers",
+    "coding": "a short coding exercise: a small Python function of about 10 to 15 lines",
 }
 
 MODES = {
-    "easy": {"label": "Easy", "difficulty": "easy", "topics": 3, "followups": 1, "answer_seconds": 240},
-    "standard": {"label": "Standard", "difficulty": "standard", "topics": 4, "followups": 1, "answer_seconds": 180},
-    "hard": {"label": "Hard", "difficulty": "hard", "topics": 5, "followups": 2, "answer_seconds": 120},
+    "easy": {"label": "Easy", "difficulty": "easy", "topics": 3, "followups": 1, "answer_seconds": 240,
+             "types": ["technical", "projects"]},
+    "standard": {"label": "Standard", "difficulty": "standard", "topics": 4, "followups": 1, "answer_seconds": 180,
+                 "types": ["technical", "projects", "coding"]},
+    "hard": {"label": "Hard", "difficulty": "hard", "topics": 5, "followups": 2, "answer_seconds": 120,
+             "types": ["technical", "projects", "system_design", "coding"]},
 }
-DEFAULT_TYPES = ["technical", "projects"]
 LIMITS = {"topics": (1, 8), "followups": (0, 3), "answer_seconds": (30, 600)}
 
 
@@ -44,7 +47,7 @@ def normalize(custom: dict | None = None, mode: str = "standard") -> dict:
     base = MODES.get(mode, MODES["standard"])
     c = custom or {}
     difficulty = c.get("difficulty") if c.get("difficulty") in STYLES else base["difficulty"]
-    types = [t for t in c.get("question_types", DEFAULT_TYPES) if t in QUESTION_TYPES] or DEFAULT_TYPES
+    types = [t for t in c.get("question_types", base["types"]) if t in QUESTION_TYPES] or base["types"]
     s = {
         "label": str(c.get("label") or base["label"])[:40],
         "difficulty": difficulty,

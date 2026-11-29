@@ -418,7 +418,7 @@ const customPresets = {
   upsert(p) { const list = this.all().filter((x) => x.id !== p.id); list.push(p); this.save(list); },
   remove(id) { this.save(this.all().filter((x) => x.id !== id)); },
 };
-const TYPE_LABELS = { technical: "Technical concepts", projects: "Your projects & experience", system_design: "System design", behavioral: "Behavioural" };
+const TYPE_LABELS = { technical: "Technical concepts", projects: "Your projects & experience", system_design: "System design", behavioral: "Behavioural", coding: "Coding (Python)" };
 
 // every preset as {key, label, difficulty, topics, followups, answer_seconds, question_types, focus, warm_up, custom}
 function allPresets(meta) {
@@ -743,6 +743,7 @@ async function roomView(id) {
   function showQuestion() {
     $("#qmeta").innerHTML = `<span>Question ${q.number}</span><span>·</span><span>${q.kind === "follow_up" ? "Follow-up" : esc(q.topic)}</span>`;
     $("#question").textContent = q.question;
+    $("#question").classList.toggle("code-task", q.answer_format === "code");
     const pct = Math.round(((q.topic_number - 1) / q.topic_count) * 100);
     $("#prog").style.width = `${pct}%`;
     $("#progtext").textContent = `Topic ${q.topic_number} of ${q.topic_count} · ${q.topic}`;
@@ -760,39 +761,67 @@ async function roomView(id) {
       await speak(hello);
     }
     if (q.ack && !first) await speak(q.ack);
-    await speak(q.question);
+    // a coding task can be long (with an example): say the start, the rest is on screen
+    const spoken = q.answer_format === "code"
+      ? (q.question.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [q.question]).slice(0, 2).join(" ") + " The full task is on your screen."
+      : q.question;
+    await speak(spoken);
     startAnswer();
   }
 
-  function startAnswer() {
-    setOrb(voiceMode ? "listening" : "idle");
-    const total = settings.answer_seconds; let left = total;
-    const typed = !voiceMode;
-    $("#controls").innerHTML = typed
-      ? `<textarea id="ans" class="answer-box" rows="6" placeholder="Type your answer…"></textarea>
-         <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
-         <div class="faint" style="margin-bottom:10px"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit</div>
-         <div class="row-between"><span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span><button class="btn btn-primary" id="done">Submit answer</button></div>
-         <div class="nudge" id="nudge" hidden></div>`
-      : `<div class="status"><span class="rec"></span> Listening… speak your answer</div>
-         <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
-         <button class="btn btn-primary" style="width:100%" id="done">Done answering, continue</button>
-         <div class="row-between" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="type">Type instead</button><span class="faint"><span id="tleft">${mmss(left)}</span> left</span><span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span></div>
-         <div class="nudge" id="nudge" hidden></div>`;
-    if (typed) {
+  // How this answer is given: by voice (the default), typed (fallback), or code in an editor for coding tasks.
+  // For code, the microphone keeps listening so the candidate can talk through the approach while typing.
+  let typedNow = false, isCode = false, starter = "";
+  const CODE_LABEL = "solution.py";
+
+  function startAnswer(forceTyped = false) {
+    isCode = q.answer_format === "code";
+    starter = q.starter_code || "";
+    const listening = voiceMode && !forceTyped && !!stream?.getAudioTracks().length;
+    typedNow = !listening && !isCode;
+    setOrb(listening ? "listening" : "idle");
+    const total = isCode ? Math.min(600, Math.max(300, settings.answer_seconds * 2)) : settings.answer_seconds;
+    let left = total;
+    const tools = `<span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span>`;
+    if (isCode) {
+      $("#controls").innerHTML = `
+        <div class="code-head"><span>${CODE_LABEL}</span><span>Python · about 10–15 lines · Tab indents</span></div>
+        <div class="editor"><pre class="gutter" id="gutter" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Your Python solution">${esc(starter)}</textarea></div>
+        ${listening ? `<div class="status small"><span class="rec"></span> Listening: talk through your approach while you code (optional)</div>` : ""}
+        <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
+        <div class="faint" style="margin-bottom:10px"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit</div>
+        <div class="row-between">${tools}<button class="btn btn-primary" id="done">Submit solution</button></div>
+        <div class="nudge" id="nudge" hidden></div>`;
+      setupEditor($("#code"), $("#gutter"));
+    } else if (typedNow) {
+      $("#controls").innerHTML = `
+        <textarea id="ans" class="answer-box" rows="6" placeholder="Type your answer…"></textarea>
+        <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
+        <div class="faint" style="margin-bottom:10px"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit${voiceMode && stream?.getAudioTracks().length ? ` · <a href="#" id="use-voice">answer by voice instead</a>` : ""}</div>
+        <div class="row-between">${tools}<button class="btn btn-primary" id="done">Submit answer</button></div>
+        <div class="nudge" id="nudge" hidden></div>`;
       const ta = $("#ans"); ta.focus();
       ta.addEventListener("input", () => (lastActivity = Date.now()));
       ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) finish(); });
+      $("#use-voice") && ($("#use-voice").onclick = (e) => { e.preventDefault(); clearInterval(answerIv); startAnswer(false); });
     } else {
+      $("#controls").innerHTML = `
+        <div class="status"><span class="rec"></span> Listening… speak your answer</div>
+        <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
+        <button class="btn btn-primary" style="width:100%" id="done">Done answering, continue</button>
+        <div class="row-between" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="type">Type instead</button><span class="faint"><span id="tleft">${mmss(left)}</span> left</span>${tools}</div>
+        <div class="nudge" id="nudge" hidden></div>`;
+      $("#type").onclick = async () => { await stopRecorder(); clearInterval(answerIv); startAnswer(true); };
+    }
+    if (listening) {
       chunks = [];
       recorder = new MediaRecorder(new MediaStream(stream.getAudioTracks()));
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       recorder.start(250);
-      $("#type").onclick = () => { stopRecorder(); voiceMode = false; clearInterval(answerIv); startAnswer(); };
     }
     $("#done").onclick = () => finish();
-    $("#skip").onclick = () => { stopRecorder(); clearInterval(answerIv); submit(""); };
-    $("#repeat").onclick = () => sayDuringAnswer(q.question);
+    $("#skip").onclick = async () => { await stopRecorder(); clearInterval(answerIv); submit(""); };
+    $("#repeat").onclick = () => sayDuringAnswer(isCode ? "The full task is on your screen. " + (q.question.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [q.question]).slice(0, 2).join(" ") : q.question);
     lastActivity = Date.now(); nudges = 0;
     clearInterval(answerIv);
     answerIv = setInterval(() => {
@@ -804,9 +833,32 @@ async function roomView(id) {
       if (left <= 0) { clearInterval(answerIv); toast("Time's up for this answer."); finish(); return; }
       // long silence (voice) or no typing: check in, like a person would
       const quiet = (Date.now() - lastActivity) / 1000;
-      if (!aiSpeaking && nudges === 0 && quiet >= 15) { nudges = 1; sayDuringAnswer("Take your time. Would you like me to repeat the question?"); }
-      else if (!aiSpeaking && nudges === 1 && quiet >= 25) { nudges = 2; sayDuringAnswer("No problem if you're stuck. You can skip this one, or try with what you know."); }
+      const first = isCode ? 45 : 15, second = isCode ? 60 : 25;  // coding needs thinking time
+      if (!aiSpeaking && nudges === 0 && quiet >= first) { nudges = 1; sayDuringAnswer(isCode ? "Take your time. Would you like me to repeat the task?" : "Take your time. Would you like me to repeat the question?"); }
+      else if (!aiSpeaking && nudges === 1 && quiet >= second) { nudges = 2; sayDuringAnswer(isCode ? "If you're stuck, write the parts you know and explain the rest out loud." : "No problem if you're stuck. You can skip this one, or try with what you know."); }
     }, 1000);
+  }
+
+  // a small code editor: line numbers, Tab = 4 spaces, Enter keeps the indent (and adds one after a colon)
+  function setupEditor(ta, gutter) {
+    const lines = () => { gutter.textContent = Array.from({ length: ta.value.split("\n").length }, (_, i) => i + 1).join("\n"); };
+    const insert = (text) => { ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end"); lines(); };
+    ta.addEventListener("input", () => { lines(); lastActivity = Date.now(); });
+    ta.addEventListener("scroll", () => (gutter.scrollTop = ta.scrollTop));
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return finish(); }
+      if (e.key === "Tab") { e.preventDefault(); insert("    "); lastActivity = Date.now(); return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const before = ta.value.slice(0, ta.selectionStart);
+        const line = before.slice(before.lastIndexOf("\n") + 1);
+        const indent = line.match(/^\s*/)[0] + (line.trimEnd().endsWith(":") ? "    " : "");
+        insert("\n" + indent); lastActivity = Date.now();
+      }
+    });
+    lines();
+    ta.focus();
+    const body = starter.indexOf("pass"); if (body >= 0) ta.setSelectionRange(body, body + 4);  // ready to replace `pass`
   }
 
   function stopRecorder() {
@@ -817,22 +869,38 @@ async function roomView(id) {
     });
   }
 
+  async function transcribe(blob) {
+    if (!blob || !blob.size) return "";
+    const fd = new FormData(); fd.append("file", blob, blob.type.includes("mp4") ? "answer.mp4" : "answer.webm");
+    return (await api("/stt", { method: "POST", body: fd })).text;
+  }
+
   let finishing = false;
   async function finish() {
     if (finishing) return; finishing = true;
     clearInterval(answerIv);
     let text = "";
-    if (voiceMode) {
+    if (isCode) {
+      const code = ($("#code")?.value || "").replace(/\s+$/, "");
+      if (!code.trim() || code.trim() === starter.trim()) {
+        finishing = false; toast("Write your solution first, or press Skip.");
+        return startAnswer(typedNow);
+      }
+      const blob = await stopRecorder();
+      setOrb("thinking");
+      status(`<span class="spinner"></span> ${blob ? "Transcribing your explanation…" : "Sending your solution…"}`);
+      let said = "";
+      try { said = await transcribe(blob); } catch (e) { toast(e.message); }
+      text = "```python\n" + code + "\n```" + (said ? `\n\nExplanation: ${said}` : "");
+      $("#controls").innerHTML = `<div class="heard"><b>Solution submitted</b> (${code.split("\n").length} lines)${said ? `<br><b>You said:</b> ${esc(said)}` : ""}</div>`;
+    } else if (!typedNow) {
       const blob = await stopRecorder();
       setOrb("thinking");
       status(`<span class="spinner"></span> Transcribing your answer…`);
-      try {
-        const fd = new FormData(); fd.append("file", blob, blob.type.includes("mp4") ? "answer.mp4" : "answer.webm");
-        text = (await api("/stt", { method: "POST", body: fd })).text;
-      } catch (e) { toast(e.message); }
+      try { text = await transcribe(blob); } catch (e) { toast(e.message); }
       if (!text) {
-        finishing = false; toast("I didn't catch that. You can type your answer.", 4000);
-        voiceMode = false; startAnswer(); voiceMode = !!stream?.getAudioTracks().length; return;
+        finishing = false; toast("I didn't catch that. You can type your answer, or try speaking again.", 5000);
+        return startAnswer(true);  // typed for this answer only; voice comes back on the next question
       }
       $("#controls").innerHTML = `<div class="heard"><b>You said:</b> ${esc(text)}</div>`;
     } else {
@@ -878,6 +946,15 @@ async function roomView(id) {
 }
 
 // ---------- report ----------
+
+function renderAnswer(t) {
+  if (!t.answer) return `<div class="answer-text"><span class="muted">(no answer)</span></div>`;
+  const m = t.answer.match(/```(?:python)?\n([\s\S]*?)```\s*(?:Explanation:\s*([\s\S]*))?/);
+  if (t.format === "code" && m) {
+    return `<pre class="code-view">${esc(m[1].replace(/\s+$/, ""))}</pre>${m[2] ? `<div class="answer-text" style="margin-top:8px"><b>Explanation:</b> ${esc(m[2])}</div>` : ""}`;
+  }
+  return `<div class="answer-text">${esc(t.answer)}</div>`;
+}
 
 async function reportView(id) {
   let row;
@@ -932,11 +1009,13 @@ async function reportView(id) {
           ${a !== null ? `<span class="qavg ${scoreClass(a * 20)}">${a.toFixed(1)}/5</span>` : ""}</summary>
         <div class="body">
           <div class="faint" style="margin-bottom:4px">Your answer</div>
-          <div class="answer-text">${esc(t.answer) || '<span class="muted">(no answer)</span>'}</div>
+          ${renderAnswer(t)}
           ${s ? `<div class="bars">${bar("Relevance", s.relevance)}${bar("Depth", s.depth)}${bar("Specificity", s.specificity)}${bar("Clarity", s.clarity)}</div>
             <div class="callout good"><b>Strength</b>${esc(s.strengths)}</div>
             <div class="callout fix"><b>To improve</b>${esc(s.improve)}</div>
-            ${s.better_answer ? `<div class="callout better"><b>A stronger answer</b>${esc(s.better_answer)}</div>` : ""}` : ""}
+            ${s.better_answer ? `<div class="callout better"><b>A stronger answer</b>${t.format === "code"
+              ? `<pre class="code-view" style="margin-top:6px">${esc(s.better_answer.replace(/```[a-z]*\n?/g, "").trim())}</pre>`
+              : `<div style="white-space:pre-wrap">${esc(s.better_answer)}</div>`}</div>` : ""}` : ""}
         </div></details>`;
     }).join("") || `<div class="card muted">No answers were recorded.</div>`}`;
 

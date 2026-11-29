@@ -24,7 +24,7 @@ from langgraph.types import interrupt
 from .llm import get_llm
 from .modes import QUESTION_TYPES, normalize
 from .questions import similar_questions
-from .schemas import Decision, Question, Topics
+from .schemas import CodingTask, Decision, Question, Topics
 
 WARM_UP = "Introduction"
 INTERVIEWER = (
@@ -40,10 +40,13 @@ class InterviewState(TypedDict, total=False):
     mode: str
     settings: dict  # full interview settings (preset or custom), see modes.normalize
     topics: list[str]
+    topic_types: list[str]  # parallel to topics: technical, projects, system_design, behavioral, coding, intro
     topic_index: int
     followups_used: int
     current_question: str
     question_kind: str  # "main" or "follow_up"
+    answer_format: str  # "spoken", or "code" for a coding task (the web page shows a code editor)
+    starter_code: str
     turns: Annotated[list[dict], operator.add]  # nodes return new turns; LangGraph appends them
     next: str
     ack: str  # the interviewer's short reaction to the last answer, said before the next question
@@ -88,24 +91,57 @@ def plan_topics(state: InterviewState) -> dict:
                 f"of questions:\n{kinds}\n"
                 "For technical topics, prefer requirements of the JOB that the resume does NOT clearly prove (for example "
                 "a framework or cloud platform the job asks for), to test real gaps. For project topics, pick the "
-                "candidate's work that is most relevant to this job. Behavioural topics are named by the skill, like "
-                f"'Handling a disagreement'.{focus}\n"
+                "candidate's work that is most relevant to this job. Coding topics are named by the small exercise, like "
+                "'Python: count words in a file'; include at most one coding topic unless coding is the only kind. "
+                f"Behavioural topics are named by the skill, like 'Handling a disagreement'.{focus}\n"
                 "Each topic is a short name of 2 to 6 words, like 'Agent orchestration with LangGraph'.\n\n"
                 f"JOB:\n{state['job_text']}\n\nCANDIDATE:\n{state['profile_text']}",
             ),
         ]
     )
-    topics = [t.strip() for t in out.topics if t.strip()][:n] or ["Relevant experience"]
-    return {"topics": ([WARM_UP] if s["warm_up"] else []) + topics, "topic_index": 0, "followups_used": 0, "turns": [],
-            "done": False, "ack": ""}
+    picked, coding = [], 0
+    only_coding = s["question_types"] == ["coding"]
+    for t in out.topics:
+        kind = t.type if t.type in s["question_types"] else s["question_types"][0]
+        if not t.name.strip() or (kind == "coding" and coding >= 1 and not only_coding):
+            continue  # the model sometimes asks for several coding tasks; one per interview is plenty
+        coding += kind == "coding"
+        picked.append((t.name.strip(), kind))
+    picked = picked[:n] or [("Relevant experience", "projects")]
+    intro = [(WARM_UP, "intro")] if s["warm_up"] else []
+    return {
+        "topics": [name for name, _ in intro + picked],
+        "topic_types": [kind for _, kind in intro + picked],
+        "topic_index": 0, "followups_used": 0, "turns": [], "done": False, "ack": "",
+    }
 
 
 def write_question(state: InterviewState) -> dict:
     topic = state["topics"][state["topic_index"]]
+    types = state.get("topic_types") or []
+    kind = types[state["topic_index"]] if state["topic_index"] < len(types) else "technical"
     if topic == WARM_UP:
         return {
             "current_question": "To start, could you tell me a little about yourself and what you've been working on recently?",
-            "question_kind": "main",
+            "question_kind": "main", "answer_format": "spoken", "starter_code": "",
+        }
+    if kind == "coding":
+        task = get_llm(0.5).with_structured_output(CodingTask).invoke(
+            [
+                ("system", _style(state)),
+                (
+                    "user",
+                    f"Topic: {topic}\n\nWrite a short coding task for a live interview: the candidate writes ONE Python "
+                    "function of about 10 to 15 lines in a few minutes, with no libraries beyond the standard library. "
+                    "Make it relevant to this job if you can (data, APIs, text, files). Say it the way an interviewer "
+                    "would out loud, including one small example of input and output.\n\n"
+                    f"JOB:\n{state['job_text'][:1200]}\n\nALREADY ASKED:\n{_transcript(state.get('turns', []))}",
+                ),
+            ]
+        )
+        return {
+            "current_question": task.question.strip(), "question_kind": "main",
+            "answer_format": "code", "starter_code": _starter(task.starter_code),
         }
     mode = _settings(state)
     examples = similar_questions(topic, state["job_text"][:300], mode["bank_levels"])
@@ -130,7 +166,7 @@ def write_question(state: InterviewState) -> dict:
             ),
         ]
     )
-    return {"current_question": _one_question(out.question), "question_kind": "main"}
+    return {"current_question": _one_question(out.question), "question_kind": "main", "answer_format": "spoken", "starter_code": ""}
 
 
 def wait_for_answer(state: InterviewState) -> dict:
@@ -147,6 +183,8 @@ def wait_for_answer(state: InterviewState) -> dict:
             "topic_number": state["topic_index"] + 1,
             "topic_count": len(topics),
             "ack": state.get("ack", ""),
+            "answer_format": state.get("answer_format", "spoken"),
+            "starter_code": state.get("starter_code", ""),
         }
     )
     turn = {
@@ -154,6 +192,7 @@ def wait_for_answer(state: InterviewState) -> dict:
         "kind": state["question_kind"],
         "question": state["current_question"],
         "answer": str(answer).strip(),
+        "format": state.get("answer_format", "spoken"),
     }
     return {"turns": [turn]}
 
@@ -180,7 +219,8 @@ def decide(state: InterviewState) -> dict:
                 "Decide: follow_up if the answer is vague, skips the 'how' or 'why', makes a claim worth checking "
                 "(a number, a design choice, a trade-off), or does not answer the question asked. next_topic if it "
                 "is complete and specific. A follow-up is exactly one short question (at most 30 words) that digs "
-                "into something the candidate actually said.",
+                "into something the candidate actually said. If the answer is code, a good follow-up asks about an "
+                "edge case, the time complexity, or a bug you can see; it is answered by speaking, not more code.",
             ),
         ]
     )
@@ -188,13 +228,22 @@ def decide(state: InterviewState) -> dict:
     follow_up = _one_question(out.follow_up_question)
     if out.action == "follow_up" and follow_up:
         return {
-            "ack": ack,
+            "ack": ack, "answer_format": "spoken", "starter_code": "",
             "current_question": follow_up,
             "question_kind": "follow_up",
             "followups_used": state["followups_used"] + 1,
             "next": "follow_up",
         }
     return next_topic | {"ack": ack}
+
+
+def _starter(code: str) -> str:
+    """Only the function signature and `pass`: in testing the model's starter code half-solved the task and
+    wasn't valid Python (an empty loop). Built here so it is always valid and gives nothing away."""
+    sig = next((ln.strip() for ln in code.splitlines() if ln.strip().startswith("def ") and ln.strip().endswith(":")), "")
+    if not sig:
+        sig = "def solution(data):"
+    return f'{sig}\n    """Write your solution here."""\n    pass\n'
 
 
 def _short_ack(text: str) -> str:

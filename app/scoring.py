@@ -7,6 +7,7 @@ The judge is told never to invent experience in the "better answer", because a c
 puts made-up achievements in someone's mouth teaches them to exaggerate.
 Whether these scores match a human's judgment is measured in evals/ (see evals/README.md).
 """
+import ast
 import os
 import re
 
@@ -54,6 +55,26 @@ NO_INVENTING = (
 )
 
 
+def code_check(answer: str) -> str:
+    """For coding answers: does the submitted Python parse? (A real check, given to the judge as a fact.)"""
+    m = re.search(r"```(?:python)?\n(.*?)```", answer, re.S)
+    code = m.group(1) if m else answer
+    lines = [ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    try:
+        ast.parse(code)
+        return f"Python syntax check: OK ({len(lines)} lines of code)."
+    except SyntaxError as e:
+        return f"Python syntax check: FAILED at line {e.lineno}: {e.msg}."
+
+
+CODE_NOTE = (
+    "This is a coding answer: Python code, possibly followed by the candidate's spoken explanation. relevance = "
+    "does the code solve the task; depth = edge cases, reasoning and complexity; specificity = correct, concrete "
+    "code rather than pseudo-code; clarity = readable code and explanation. Trace the code on the example in the "
+    "task. A syntax error caps relevance at 3. In better_answer, show a short corrected solution in Python."
+)
+
+
 def score_turn(turn: dict, job_text: str, mode: str, profile_text: str = "") -> dict:
     if len(turn["answer"].split()) < 3:
         return {c: 1 for c in CRITERIA} | {
@@ -68,13 +89,17 @@ def score_turn(turn: dict, job_text: str, mode: str, profile_text: str = "") -> 
     if turn.get("topic") == "Introduction":
         system += "\n" + WARM_UP_NOTE
     system += "\n" + NO_INVENTING
+    extra = ""
+    if turn.get("format") == "code":
+        system += "\n" + CODE_NOTE
+        extra = "\n\n" + code_check(turn["answer"])
     out = _llm(0.0).with_structured_output(AnswerScore).invoke(
         [
             ("system", system),
             (
                 "user",
                 f"ROLE:\n{job_text[:1500]}\n\nPROFILE (the candidate's real background):\n{profile_text[:2500] or '(not given)'}"
-                f"\n\nQUESTION ({turn['topic']}): {turn['question']}\n\nANSWER: {turn['answer']}",
+                f"\n\nQUESTION ({turn['topic']}): {turn['question']}\n\nANSWER: {turn['answer']}{extra}",
             ),
         ]
     )
