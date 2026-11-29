@@ -52,7 +52,7 @@ class JobSpec(BaseModel):
 
 class Topic(BaseModel):
     name: str = Field(description="Short topic name, 2 to 6 words")
-    type: Literal["technical", "projects", "system_design", "behavioral", "coding"]
+    type: str = Field(description="One of the allowed question type keys")
 
 
 class Topics(BaseModel):
@@ -110,3 +110,11 @@ class Report(BaseModel):
     strengths: list[str] = Field(description="2 to 4 short points")
     focus_areas: list[str] = Field(description="2 to 4 short points: what to work on")
     next_steps: list[str] = Field(description="2 to 4 concrete practice actions for the next week")
+
+
+class Hint(BaseModel):
+    hint: str = Field(description="One short nudge (at most 25 words) that helps the candidate start, without giving the answer")
+
+
+class Tip(BaseModel):
+    tip: str = Field(description="One short coaching tip (at most 25 words) about the candidate's last answer: what to add or do differently")

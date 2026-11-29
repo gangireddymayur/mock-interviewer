@@ -320,3 +320,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .code-view { background: #0f1524; color: #e6ebff; border-radius: 10px; padding: 12px 14px; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; margin: 0; }
 .question.code-task { font-size: 15px; font-weight: 400; line-height: 1.6; white-space: pre-wrap; max-height: 220px; overflow-y: auto; background: rgba(255,255,255,.75); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
 .room-main:has(.code-task) { align-items: start; padding-top: 8px; }
+.tipbox { font-size: 13px; color: #14532d; background: var(--green-soft); border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; max-width: 460px; }
+.tipbox b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+.type-group .chips { gap: 6px; }
+select { width: 100%; font: inherit; }

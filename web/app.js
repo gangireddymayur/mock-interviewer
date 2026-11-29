@@ -418,62 +418,97 @@ const customPresets = {
   upsert(p) { const list = this.all().filter((x) => x.id !== p.id); list.push(p); this.save(list); },
   remove(id) { this.save(this.all().filter((x) => x.id !== id)); },
 };
-const TYPE_LABELS = { technical: "Technical concepts", projects: "Your projects & experience", system_design: "System design", behavioral: "Behavioural", coding: "Coding (Python)" };
+let META = null;  // /api/modes: presets, question types (with groups), languages, tones, limits
+const typeLabel = (k) => META?.question_types?.[k]?.label || k;
+const PRESET_FIELDS = ["label", "difficulty", "tone", "topics", "followups", "answer_seconds", "question_types", "coding_language", "coding_tasks", "coding_minutes", "focus", "warm_up", "hints", "practice_feedback"];
+const pickSettings = (v) => Object.fromEntries(PRESET_FIELDS.map((k) => [k, v[k]]));
+const DEFAULTS = { tone: "neutral", coding_language: "Python", coding_tasks: 1, coding_minutes: 5, hints: true, practice_feedback: false };
 
-// every preset as {key, label, difficulty, topics, followups, answer_seconds, question_types, focus, warm_up, custom}
+// every preset as {key, label, difficulty, topics, ..., custom}
 function allPresets(meta) {
   const built = Object.entries(meta.presets).map(([k, p]) => ({ key: k, ...p, custom: false }));
-  const custom = customPresets.all().map((p) => ({ key: `custom:${p.id}`, ...p, custom: true }));
+  const custom = customPresets.all().map((p) => ({ key: `custom:${p.id}`, ...DEFAULTS, ...p, custom: true }));
   return [...built, ...custom];
 }
 const presetByKey = (meta, key) => allPresets(meta).find((p) => p.key === key) || allPresets(meta).find((p) => p.key === "standard");
 const estMinutes = (s) => {
-  const turns = s.topics * (1 + s.followups * 0.6) + (s.warm_up ? 1 : 0);
-  return `about ${Math.max(5, Math.round((turns * 2.2) / 5) * 5)} minutes`;
+  const coding = s.question_types.includes("coding") ? Math.min(s.coding_tasks, s.topics) : 0;
+  const talk = (s.topics - coding) * (1 + s.followups * 0.6) + (s.warm_up ? 1 : 0);
+  return `about ${Math.max(5, Math.round((talk * 2.2 + coding * (s.coding_minutes + 1.5)) / 5) * 5)} minutes`;
 };
 const presetSummary = (p) => `${p.topics} topic${p.topics === 1 ? "" : "s"} · ${p.followups} follow-up${p.followups === 1 ? "" : "s"} each · ${p.answer_seconds >= 60 ? `${+(p.answer_seconds / 60).toFixed(1)} min` : `${p.answer_seconds} s`} per answer`;
 
 function presetCard(p, selected, actions = "") {
+  const shown = p.question_types.slice(0, 4);
   return `<div class="card mode ${selected ? "selected" : ""}" data-preset="${esc(p.key)}" style="padding:16px 18px">
     <div class="row-between"><b>${esc(p.label)}</b>${modeBadge(p.difficulty)}</div>
     <div class="faint" style="margin-top:6px">${esc(presetSummary(p))}</div>
-    <div class="chips" style="margin-top:8px">${p.question_types.map((t) => `<span class="chip">${esc(TYPE_LABELS[t] || t)}</span>`).join("")}${p.focus ? `<span class="chip chip-accent">Focus: ${esc(p.focus)}</span>` : ""}</div>
+    <div class="chips" style="margin-top:8px">${shown.map((t) => `<span class="chip">${esc(typeLabel(t))}${t === "coding" ? ` (${esc(p.coding_language)})` : ""}</span>`).join("")}${p.question_types.length > 4 ? `<span class="chip">+${p.question_types.length - 4} more</span>` : ""}${p.focus ? `<span class="chip chip-accent">Focus: ${esc(p.focus)}</span>` : ""}</div>
     <div class="row-between" style="margin-top:10px"><span class="faint">${esc(estMinutes(p))}${p.warm_up ? "" : " · no warm-up"}</span><span class="row" style="gap:4px">${actions}</span></div>
   </div>`;
 }
 
 // the settings form; returns a function that reads the current values
 function settingsForm(container, start, { withName = false } = {}) {
-  const s = { ...start, question_types: [...start.question_types] };
+  const s = { ...DEFAULTS, ...start, question_types: [...start.question_types] };
+  const lim = META.limits;
+  const groups = {};
+  Object.entries(META.question_types).forEach(([k, v]) => (groups[v.group] ||= []).push([k, v.label]));
+  const toggle = (id, on, title, sub) => `<div class="toggle"><div><b>${title}</b><div class="faint">${sub}</div></div><label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label></div>`;
+  const slider = (id, label, key, min, max, step, fmt) => `<label class="field"><span>${label} <b id="v-${id}" class="vnum">${fmt(s[key])}</b></span><input type="range" id="f-${id}" min="${min}" max="${max}" step="${step}" value="${s[key]}"></label>`;
   const draw = () => {
+    const hasCoding = s.question_types.includes("coding");
     container.innerHTML = `
       ${withName ? `<label class="field"><span>Preset name</span><input type="text" id="f-label" value="${esc(s.label)}" maxlength="40" placeholder="Backend deep dive"></label>` : ""}
-      <div class="grid grid-2" style="margin-top:${withName ? 14 : 0}px">
+      <div class="grid grid-3" style="margin-top:${withName ? 14 : 0}px">
         <div>
           <span class="flabel">Difficulty</span>
           <div class="seg">${["easy", "standard", "hard"].map((d) => `<button type="button" class="${s.difficulty === d ? "on" : ""}" data-diff="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`).join("")}</div>
-          <p class="faint" style="margin-top:6px">${{ easy: "Friendly, fundamentals, no trick questions.", standard: "Like a real first-round screen.", hard: "Senior-level: trade-offs, edge cases, numbers." }[s.difficulty]}</p>
+          <p class="faint" style="margin-top:6px">${{ easy: "Fundamentals, no trick questions.", standard: "Like a real first-round screen.", hard: "Trade-offs, edge cases, numbers." }[s.difficulty]}</p>
+        </div>
+        <div>
+          <span class="flabel">Interviewer's manner</span>
+          <div class="seg">${META.tones.map((t) => `<button type="button" class="${s.tone === t ? "on" : ""}" data-tone="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div>
+          <p class="faint" style="margin-top:6px">${{ friendly: "Warm and encouraging.", neutral: "Calm and professional.", tough: "Brisk and direct, still respectful." }[s.tone]}</p>
         </div>
         <label class="field"><span>Focus areas (optional)</span><input type="text" id="f-focus" value="${esc(s.focus)}" maxlength="300" placeholder="LangGraph, AWS, SQL"></label>
       </div>
       <div class="grid grid-3" style="margin-top:14px">
-        <label class="field"><span>Topics <b id="v-topics" class="vnum">${s.topics}</b></span><input type="range" id="f-topics" min="1" max="8" step="1" value="${s.topics}"></label>
-        <label class="field"><span>Follow-ups per topic <b id="v-followups" class="vnum">${s.followups}</b></span><input type="range" id="f-followups" min="0" max="3" step="1" value="${s.followups}"></label>
-        <label class="field"><span>Time per answer <b id="v-secs" class="vnum">${mmss(s.answer_seconds)}</b></span><input type="range" id="f-secs" min="30" max="600" step="30" value="${s.answer_seconds}"></label>
+        ${slider("topics", "Topics", "topics", lim.topics[0], lim.topics[1], 1, (v) => v)}
+        ${slider("followups", "Follow-ups per topic", "followups", lim.followups[0], lim.followups[1], 1, (v) => v)}
+        ${slider("secs", "Time per spoken answer", "answer_seconds", 30, 600, 30, mmss)}
       </div>
-      <div style="margin-top:14px"><span class="flabel">Question types</span>
-        <div class="chips" style="margin-top:6px">${Object.entries(TYPE_LABELS).map(([k, v]) => `<label class="chip check-chip ${s.question_types.includes(k) ? "chip-accent" : ""}"><input type="checkbox" data-type="${k}" ${s.question_types.includes(k) ? "checked" : ""}>${v}</label>`).join("")}</div>
+      <div style="margin-top:16px">
+        <div class="row-between"><span class="flabel" style="margin:0">Question types <span class="faint" style="font-weight:400">(${s.question_types.length} selected)</span></span>
+          <span class="row" style="gap:2px"><button type="button" class="btn btn-ghost btn-sm" id="t-all">Select all</button><button type="button" class="btn btn-ghost btn-sm" id="t-none">Clear</button></span></div>
+        ${Object.entries(groups).map(([g, items]) => `<div class="type-group"><div class="faint" style="margin:8px 0 6px">${esc(g)}</div><div class="chips">${items.map(([k, lab]) => `<label class="chip check-chip ${s.question_types.includes(k) ? "chip-accent" : ""}"><input type="checkbox" data-type="${k}" ${s.question_types.includes(k) ? "checked" : ""}>${esc(lab)}</label>`).join("")}</div></div>`).join("")}
       </div>
-      <div class="row-between" style="margin-top:14px">
-        <label class="row" style="gap:10px; cursor:pointer"><label class="switch"><input type="checkbox" id="f-warm" ${s.warm_up ? "checked" : ""}><span></span></label><span><b>Warm-up question</b> <span class="faint">"Tell me about yourself"</span></span></label>
-        <span class="faint" id="f-est">${esc(estMinutes(s))}</span>
-      </div>`;
+      ${hasCoding ? `<div class="card editor-card" style="margin-top:16px; padding:16px 18px"><h3 style="margin-bottom:10px">Coding exercises</h3>
+        <div class="grid grid-3">
+          <label class="field"><span>Language</span><select id="f-lang">${META.languages.map((l) => `<option ${l === s.coding_language ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          ${slider("ctasks", "Number of coding tasks", "coding_tasks", lim.coding_tasks[0], lim.coding_tasks[1], 1, (v) => v)}
+          ${slider("cmin", "Minutes per task", "coding_minutes", lim.coding_minutes[0], lim.coding_minutes[1], 1, (v) => `${v} min`)}
+        </div></div>` : ""}
+      <div style="margin-top:12px">
+        ${toggle("f-warm", s.warm_up, "Warm-up question", `"Tell me about yourself" to start`)}
+        ${toggle("f-hints", s.hints, "Hints", "A Hint button and an offer when you're stuck; it nudges but never gives the answer")}
+        ${toggle("f-practice", s.practice_feedback, "Practice mode", "A short coaching tip after each answer, during the interview (real interviews don't do this)")}
+      </div>
+      <div class="faint" style="text-align:right; margin-top:6px" id="f-est">${esc(estMinutes(s))}</div>`;
+    const est = () => ($("#f-est", container).textContent = estMinutes(s));
     container.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = () => { s.difficulty = b.dataset.diff; draw(); }));
-    const bind = (id, key, show) => { $(id, container).oninput = (e) => { s[key] = +e.target.value; $(show, container).textContent = key === "answer_seconds" ? mmss(s[key]) : s[key]; $("#f-est", container).textContent = estMinutes(s); }; };
-    bind("#f-topics", "topics", "#v-topics"); bind("#f-followups", "followups", "#v-followups"); bind("#f-secs", "answer_seconds", "#v-secs");
+    container.querySelectorAll("[data-tone]").forEach((b) => (b.onclick = () => { s.tone = b.dataset.tone; draw(); }));
+    const bind = (id, key, fmt) => { const el = $(`#f-${id}`, container); if (!el) return; el.oninput = (e) => { s[key] = +e.target.value; $(`#v-${id}`, container).textContent = fmt(s[key]); est(); }; };
+    bind("topics", "topics", (v) => v); bind("followups", "followups", (v) => v); bind("secs", "answer_seconds", mmss);
+    bind("ctasks", "coding_tasks", (v) => v); bind("cmin", "coding_minutes", (v) => `${v} min`);
     $("#f-focus", container).oninput = (e) => (s.focus = e.target.value);
     if (withName) $("#f-label", container).oninput = (e) => (s.label = e.target.value);
-    $("#f-warm", container).onchange = (e) => { s.warm_up = e.target.checked; $("#f-est", container).textContent = estMinutes(s); };
+    $("#f-lang", container) && ($("#f-lang", container).onchange = (e) => (s.coding_language = e.target.value));
+    $("#f-warm", container).onchange = (e) => { s.warm_up = e.target.checked; est(); };
+    $("#f-hints", container).onchange = (e) => (s.hints = e.target.checked);
+    $("#f-practice", container).onchange = (e) => (s.practice_feedback = e.target.checked);
+    $("#t-all", container).onclick = () => { s.question_types = Object.keys(META.question_types); draw(); };
+    $("#t-none", container).onclick = () => { s.question_types = ["technical"]; draw(); toast("Keep at least one question type."); };
     container.querySelectorAll("[data-type]").forEach((c) => (c.onchange = () => {
       const t = c.dataset.type;
       s.question_types = c.checked ? [...new Set([...s.question_types, t])] : s.question_types.filter((x) => x !== t);
@@ -492,6 +527,7 @@ async function settingsView() {
   app.innerHTML = loading("Checking your setup…");
   const [meta, health] = await Promise.all([api("/modes").catch(() => null), api("/health").catch(() => ({}))]);
   if (!meta) { app.innerHTML = `<div class="card">Couldn't reach the server.</div>`; return; }
+  META = meta;
 
   const draw = (editing = null) => {
     const presets = allPresets(meta);
@@ -533,7 +569,7 @@ async function settingsView() {
         const v = read();
         if (!v.label) return toast("Give the preset a name.");
         const id = editing.id || Math.random().toString(36).slice(2, 9);
-        customPresets.upsert({ id, label: v.label, difficulty: v.difficulty, topics: v.topics, followups: v.followups, answer_seconds: v.answer_seconds, question_types: v.question_types, focus: v.focus, warm_up: v.warm_up });
+        customPresets.upsert({ id, ...pickSettings(v) });
         prefs.preset = `custom:${id}`; prefsStore.set(prefs);
         toast("Preset saved and set as your default"); draw();
       };
@@ -567,6 +603,7 @@ async function setupView() {
   app.innerHTML = steps(2) + loading("Checking your setup…");
   const [meta, health] = await Promise.all([api("/modes").catch(() => null), api("/health").catch(() => ({}))]);
   if (!meta) { app.innerHTML = `<div class="card">Couldn't reach the server.</div>`; return; }
+  META = meta;
   let selected = presetByKey(meta, prefs.preset).key;
   let custom = null;  // settings tweaked for this interview only
   let read = null;
@@ -610,7 +647,7 @@ async function setupView() {
         const v = read(); const name = prompt("Name for this preset:", `${base.label} (custom)`);
         if (!name?.trim()) return;
         const id = Math.random().toString(36).slice(2, 9);
-        customPresets.upsert({ id, label: name.trim().slice(0, 40), difficulty: v.difficulty, topics: v.topics, followups: v.followups, answer_seconds: v.answer_seconds, question_types: v.question_types, focus: v.focus, warm_up: v.warm_up });
+        customPresets.upsert({ id, ...pickSettings({ ...v, label: name.trim().slice(0, 40) }) });
         selected = `custom:${id}`; prefs.preset = selected; prefsStore.set(prefs); custom = null; toast("Preset saved"); draw();
       };
     } else {
@@ -624,7 +661,7 @@ async function setupView() {
     $("#start").onclick = async () => {
       if (!health.ollama || !health.model_ready) return toast("Start Ollama and download the model first.");
       const chosen = read ? { ...read(), label: `${presetByKey(meta, selected).label} (customised)` } : presetByKey(meta, selected);
-      const settings = { label: chosen.label, difficulty: chosen.difficulty, topics: chosen.topics, followups: chosen.followups, answer_seconds: chosen.answer_seconds, question_types: chosen.question_types, focus: chosen.focus, warm_up: chosen.warm_up };
+      const settings = pickSettings(chosen);
       const btn = $("#start"); btn.disabled = true; btn.innerHTML = `<span class="spinner" style="border-top-color:#fff"></span> Preparing your interview…`;
       try {
         const res = await api("/interviews", { json: { profile, job, mode: chosen.difficulty, settings } });
@@ -661,6 +698,7 @@ async function roomView(id) {
         <div class="orb-wrap"><div class="orb idle" id="orb"><div class="ring" id="ring"></div><div class="ring2"></div><div class="core">AI</div></div></div>
         <div class="panel">
           <div class="ack" id="ack" hidden></div>
+          <div class="tipbox" id="tipbox" hidden></div>
           <div class="qmeta" id="qmeta"></div>
           <div class="question" id="question"></div>
           <div id="controls"></div>
@@ -772,21 +810,23 @@ async function roomView(id) {
   // How this answer is given: by voice (the default), typed (fallback), or code in an editor for coding tasks.
   // For code, the microphone keeps listening so the candidate can talk through the approach while typing.
   let typedNow = false, isCode = false, starter = "";
-  const CODE_LABEL = "solution.py";
+  const EXT = { Python: "py", JavaScript: "js", TypeScript: "ts", Java: "java", Go: "go", SQL: "sql", Kotlin: "kt", "C++": "cpp" };
+  let codeLang = "Python";
 
   function startAnswer(forceTyped = false) {
     isCode = q.answer_format === "code";
     starter = q.starter_code || "";
+    codeLang = q.code_language || "Python";
     const listening = voiceMode && !forceTyped && !!stream?.getAudioTracks().length;
     typedNow = !listening && !isCode;
     setOrb(listening ? "listening" : "idle");
     const total = isCode ? Math.min(600, Math.max(300, settings.answer_seconds * 2)) : settings.answer_seconds;
     let left = total;
-    const tools = `<span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button><button class="btn btn-ghost btn-sm" id="skip">Skip</button></span>`;
+    const tools = `<span class="row" style="gap:2px"><button class="btn btn-ghost btn-sm nowrap" id="repeat">Repeat question</button>${settings.hints ? `<button class="btn btn-ghost btn-sm" id="hint">Hint</button>` : ""}<button class="btn btn-ghost btn-sm" id="skip">Skip</button></span>`;
     if (isCode) {
       $("#controls").innerHTML = `
-        <div class="code-head"><span>${CODE_LABEL}</span><span>Python · about 10–15 lines · Tab indents</span></div>
-        <div class="editor"><pre class="gutter" id="gutter" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Your Python solution">${esc(starter)}</textarea></div>
+        <div class="code-head"><span>solution.${EXT[codeLang] || "txt"}</span><span>${esc(codeLang)} · about 10–15 lines · Tab indents</span></div>
+        <div class="editor"><pre class="gutter" id="gutter" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Your solution">${esc(starter)}</textarea></div>
         ${listening ? `<div class="status small"><span class="rec"></span> Listening: talk through your approach while you code (optional)</div>` : ""}
         <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
         <div class="faint" style="margin-bottom:10px"><span id="tleft">${mmss(left)}</span> left · <span class="kbd">⌘</span> <span class="kbd">Enter</span> to submit</div>
@@ -821,8 +861,9 @@ async function roomView(id) {
     }
     $("#done").onclick = () => finish();
     $("#skip").onclick = async () => { await stopRecorder(); clearInterval(answerIv); submit(""); };
+    $("#hint") && ($("#hint").onclick = () => giveHint());
     $("#repeat").onclick = () => sayDuringAnswer(isCode ? "The full task is on your screen. " + (q.question.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [q.question]).slice(0, 2).join(" ") : q.question);
-    lastActivity = Date.now(); nudges = 0;
+    lastActivity = Date.now(); nudges = 0; hintsUsed = 0;
     clearInterval(answerIv);
     answerIv = setInterval(() => {
       left -= 1;
@@ -835,8 +876,18 @@ async function roomView(id) {
       const quiet = (Date.now() - lastActivity) / 1000;
       const first = isCode ? 45 : 15, second = isCode ? 60 : 25;  // coding needs thinking time
       if (!aiSpeaking && nudges === 0 && quiet >= first) { nudges = 1; sayDuringAnswer(isCode ? "Take your time. Would you like me to repeat the task?" : "Take your time. Would you like me to repeat the question?"); }
+      else if (!aiSpeaking && nudges === 1 && quiet >= second && settings.hints) { nudges = 2; giveHint(); }
       else if (!aiSpeaking && nudges === 1 && quiet >= second) { nudges = 2; sayDuringAnswer(isCode ? "If you're stuck, write the parts you know and explain the rest out loud." : "No problem if you're stuck. You can skip this one, or try with what you know."); }
     }, 1000);
+  }
+
+  let hintsUsed = 0;
+  async function giveHint() {
+    if (hintsUsed >= 3) return toast("That's all the hints for this question.");
+    const btn = $("#hint"); if (btn) btn.disabled = true;
+    try { const r = await api(`/interviews/${id}/hint`, { method: "POST" }); hintsUsed++; await sayDuringAnswer("Hint: " + r.hint); }
+    catch (e) { toast(e.message); }
+    finally { if (btn) btn.disabled = false; }
   }
 
   // a small code editor: line numbers, Tab = 4 spaces, Enter keeps the indent (and adds one after a colon)
@@ -858,7 +909,8 @@ async function roomView(id) {
     });
     lines();
     ta.focus();
-    const body = starter.indexOf("pass"); if (body >= 0) ta.setSelectionRange(body, body + 4);  // ready to replace `pass`
+    const marker = starter.indexOf("pass") >= 0 ? "pass" : "// Write your solution here";
+    const body = starter.indexOf(marker); if (body >= 0) ta.setSelectionRange(body, body + marker.length);  // ready to replace the placeholder
   }
 
   function stopRecorder() {
@@ -891,7 +943,7 @@ async function roomView(id) {
       status(`<span class="spinner"></span> ${blob ? "Transcribing your explanation…" : "Sending your solution…"}`);
       let said = "";
       try { said = await transcribe(blob); } catch (e) { toast(e.message); }
-      text = "```python\n" + code + "\n```" + (said ? `\n\nExplanation: ${said}` : "");
+      text = "```" + codeLang.toLowerCase().replace("c++", "cpp") + "\n" + code + "\n```" + (said ? `\n\nExplanation: ${said}` : "");
       $("#controls").innerHTML = `<div class="heard"><b>Solution submitted</b> (${code.split("\n").length} lines)${said ? `<br><b>You said:</b> ${esc(said)}` : ""}</div>`;
     } else if (!typedNow) {
       const blob = await stopRecorder();
@@ -917,8 +969,13 @@ async function roomView(id) {
     try {
       const res = await api(`/interviews/${id}/answer`, { json: { answer: text } });
       if (res.done) return end(true);
-      q = res; ask();
+      q = res; showTip(res.tip); ask();
     } catch (e) { toast(e.message, 6000); startAnswer(); }
+  }
+
+  function showTip(tip) {
+    const el = $("#tipbox"); if (!el) return;
+    el.hidden = !tip; el.innerHTML = tip ? `<b>Coach's tip for your last answer</b>${esc(tip)}` : "";
   }
 
   async function end(natural = false) {
@@ -949,7 +1006,7 @@ async function roomView(id) {
 
 function renderAnswer(t) {
   if (!t.answer) return `<div class="answer-text"><span class="muted">(no answer)</span></div>`;
-  const m = t.answer.match(/```(?:python)?\n([\s\S]*?)```\s*(?:Explanation:\s*([\s\S]*))?/);
+  const m = t.answer.match(/```[a-z+]*\n([\s\S]*?)```\s*(?:Explanation:\s*([\s\S]*))?/);
   if (t.format === "code" && m) {
     return `<pre class="code-view">${esc(m[1].replace(/\s+$/, ""))}</pre>${m[2] ? `<div class="answer-text" style="margin-top:8px"><b>Explanation:</b> ${esc(m[2])}</div>` : ""}`;
   }

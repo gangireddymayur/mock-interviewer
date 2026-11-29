@@ -15,6 +15,7 @@ Rules live in code, not in the prompt: the number of follow-ups per topic comes 
 answers move on without asking the model, and the warm-up question never gets a follow-up.
 """
 import operator
+import re
 from typing import Annotated, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -22,11 +23,25 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .llm import get_llm
-from .modes import QUESTION_TYPES, normalize
+from .modes import BEHAVIOURAL, QUESTION_TYPES, normalize
 from .questions import similar_questions
 from .schemas import CodingTask, Decision, Question, Topics
 
 WARM_UP = "Introduction"
+TYPE_HINTS = {
+    "behavioral": "Ask for a real example ('Tell me about a time...') about teamwork or disagreement. ",
+    "leadership": "Ask for a real example ('Tell me about a time...') where they took ownership or led something. ",
+    "customer": "Ask for a real example ('Tell me about a time...') of working with a customer or stakeholder. ",
+    "situational": "Describe a short realistic situation and ask 'What would you do?'. ",
+    "motivation": "Ask why this role, this company or this field, in a conversational way. ",
+    "product": "Give a small product scenario and ask how they would decide what to build or prioritise. ",
+    "sql": "Ask them to explain in words how they would query or model something; they answer by speaking. ",
+    "dsa": "Ask them to explain an approach and its time and space complexity out loud; they answer by speaking. ",
+    "debugging": "Describe a concrete symptom (an error, a slow query, a failing deploy) and ask how they would find the cause. ",
+    "testing": "Ask how they would test, review or structure something specific. ",
+    "api_design": "Give a concrete API to design and ask about endpoints, errors, pagination or auth. ",
+    "system_design": "Give one concrete system to design at a high level. ",
+}
 INTERVIEWER = (
     "You are a technical interviewer. You ask one clear question at a time, in simple spoken English, "
     "and you never answer for the candidate."
@@ -46,6 +61,7 @@ class InterviewState(TypedDict, total=False):
     current_question: str
     question_kind: str  # "main" or "follow_up"
     answer_format: str  # "spoken", or "code" for a coding task (the web page shows a code editor)
+    code_language: str
     starter_code: str
     turns: Annotated[list[dict], operator.add]  # nodes return new turns; LangGraph appends them
     next: str
@@ -79,7 +95,7 @@ def _style(state: InterviewState) -> str:
 def plan_topics(state: InterviewState) -> dict:
     s = _settings(state)
     n = s["topics"]
-    kinds = "\n".join(f"- {QUESTION_TYPES[t]}" for t in s["question_types"])
+    kinds = "\n".join(f"- type \"{t}\": {QUESTION_TYPES[t][2]}" for t in s["question_types"])
     focus = f"\nThe candidate asked to focus especially on: {s['focus']}. Include these where they fit the job.\n" if s["focus"] else ""
     llm = get_llm(0.3).with_structured_output(Topics)
     out = llm.invoke(
@@ -87,12 +103,12 @@ def plan_topics(state: InterviewState) -> dict:
             ("system", _style(state)),
             (
                 "user",
-                f"Pick exactly {n} topics for this interview, most important first, spread across these kinds "
-                f"of questions:\n{kinds}\n"
+                f"Pick exactly {n} topics for this interview, most important first, spread evenly across these kinds "
+                f"of questions (set each topic's type to the key shown):\n{kinds}\n"
                 "For technical topics, prefer requirements of the JOB that the resume does NOT clearly prove (for example "
                 "a framework or cloud platform the job asks for), to test real gaps. For project topics, pick the "
                 "candidate's work that is most relevant to this job. Coding topics are named by the small exercise, like "
-                "'Python: count words in a file'; include at most one coding topic unless coding is the only kind. "
+                f"'{s['coding_language']}: count words in a file'; include at most {s['coding_tasks']} coding topic(s). "
                 f"Behavioural topics are named by the skill, like 'Handling a disagreement'.{focus}\n"
                 "Each topic is a short name of 2 to 6 words, like 'Agent orchestration with LangGraph'.\n\n"
                 f"JOB:\n{state['job_text']}\n\nCANDIDATE:\n{state['profile_text']}",
@@ -103,10 +119,15 @@ def plan_topics(state: InterviewState) -> dict:
     only_coding = s["question_types"] == ["coding"]
     for t in out.topics:
         kind = t.type if t.type in s["question_types"] else s["question_types"][0]
-        if not t.name.strip() or (kind == "coding" and coding >= 1 and not only_coding):
-            continue  # the model sometimes asks for several coding tasks; one per interview is plenty
+        if not t.name.strip() or (kind == "coding" and coding >= s["coding_tasks"] and not only_coding):
+            continue  # the model sometimes asks for more coding tasks than the setting allows
         coding += kind == "coding"
         picked.append((t.name.strip(), kind))
+    # if the model returned too few topics, fill up with the other chosen types so the interview has the length asked for
+    spare = [k for k in s["question_types"] if k != "coding"] or s["question_types"]
+    i = 0
+    while len(picked) < n and i < n * 2:
+        picked.append((f"{QUESTION_TYPES[spare[i % len(spare)]][1]}", spare[i % len(spare)])); i += 1
     picked = picked[:n] or [("Relevant experience", "projects")]
     intro = [(WARM_UP, "intro")] if s["warm_up"] else []
     return {
@@ -126,22 +147,27 @@ def write_question(state: InterviewState) -> dict:
             "question_kind": "main", "answer_format": "spoken", "starter_code": "",
         }
     if kind == "coding":
+        lang = _settings(state)["coding_language"]
         task = get_llm(0.5).with_structured_output(CodingTask).invoke(
             [
                 ("system", _style(state)),
                 (
                     "user",
-                    f"Topic: {topic}\n\nWrite a short coding task for a live interview: the candidate writes ONE Python "
-                    "function of about 10 to 15 lines in a few minutes, with no libraries beyond the standard library. "
+                    f"Topic: {topic}\n\nWrite a short coding task for a live interview: the candidate writes ONE {lang} "
+                    "function (or query, for SQL) of about 10 to 15 lines in a few minutes, using only the standard library. "
+                    f"The language MUST be {lang}; name no other language. "
                     "Make it relevant to this job if you can (data, APIs, text, files). Say it the way an interviewer "
                     "would out loud, including one small example of input and output.\n\n"
                     f"JOB:\n{state['job_text'][:1200]}\n\nALREADY ASKED:\n{_transcript(state.get('turns', []))}",
                 ),
             ]
         )
+        question = task.question.strip()
+        if lang != "Python":  # the model sometimes writes "Python" from the job text; the setting wins
+            question = re.sub(r"\bPython\b", lang, question)
         return {
-            "current_question": task.question.strip(), "question_kind": "main",
-            "answer_format": "code", "starter_code": _starter(task.starter_code),
+            "current_question": question, "question_kind": "main",
+            "answer_format": "code", "starter_code": _starter(task.starter_code, lang), "code_language": lang,
         }
     mode = _settings(state)
     examples = similar_questions(topic, state["job_text"][:300], mode["bank_levels"])
@@ -152,13 +178,12 @@ def write_question(state: InterviewState) -> dict:
             ("system", _style(state)),
             (
                 "user",
-                f"Topic: {topic}\n\n"
+                f"Topic: {topic}\nKind of question: {QUESTION_TYPES.get(kind, ('', '', 'technical'))[2]}\n\n"
+                f"{TYPE_HINTS.get(kind, '')}"
                 "Write the main question for this topic: exactly ONE question, one sentence, at most 30 words, "
                 "the way a person would say it out loud. Make it specific to this job. If the candidate's profile "
                 "shows related work, ask about that work. If it does NOT show this topic, never assume they used "
-                "it: ask how they would approach it or what they know about it. For a behavioural topic, ask for a real "
-                "example ('Tell me about a time...'). For a system design topic, give a concrete design task. "
-                "Don't repeat anything already asked.\n\n"
+                "it: ask how they would approach it or what they know about it. Don't repeat anything already asked.\n\n"
                 f"Examples of good questions on similar topics at this level (for style and difficulty; don't copy):\n"
                 f"{example_text}\n\n"
                 f"JOB:\n{state['job_text']}\n\nCANDIDATE:\n{state['profile_text']}\n\n"
@@ -185,6 +210,7 @@ def wait_for_answer(state: InterviewState) -> dict:
             "ack": state.get("ack", ""),
             "answer_format": state.get("answer_format", "spoken"),
             "starter_code": state.get("starter_code", ""),
+            "code_language": state.get("code_language", "Python"),
         }
     )
     turn = {
@@ -193,6 +219,7 @@ def wait_for_answer(state: InterviewState) -> dict:
         "question": state["current_question"],
         "answer": str(answer).strip(),
         "format": state.get("answer_format", "spoken"),
+        "language": state.get("code_language", ""),
     }
     return {"turns": [turn]}
 
@@ -237,13 +264,25 @@ def decide(state: InterviewState) -> dict:
     return next_topic | {"ack": ack}
 
 
-def _starter(code: str) -> str:
-    """Only the function signature and `pass`: in testing the model's starter code half-solved the task and
-    wasn't valid Python (an empty loop). Built here so it is always valid and gives nothing away."""
-    sig = next((ln.strip() for ln in code.splitlines() if ln.strip().startswith("def ") and ln.strip().endswith(":")), "")
-    if not sig:
-        sig = "def solution(data):"
-    return f'{sig}\n    """Write your solution here."""\n    pass\n'
+def _starter(code: str, lang: str = "Python") -> str:
+    """Only a signature and a placeholder: in testing the model's starter code half-solved the task and wasn't
+    valid Python (an empty loop). Built here so it is always valid and gives nothing away."""
+    if lang == "Python":
+        sig = next((ln.strip() for ln in code.splitlines() if ln.strip().startswith("def ") and ln.strip().endswith(":")), "")
+        return f'{sig or "def solution(data):"}\n    """Write your solution here."""\n    pass\n'
+    if lang == "SQL":
+        return "-- Write your query here\nSELECT\n"
+    m = re.search(r"(?:function|fun|func|def|static|auto|\b\w+)\s+([A-Za-z_]\w*)\s*\(", code)
+    name = m.group(1) if m and m.group(1) not in {"if", "for", "while", "main"} else "solution"
+    templates = {
+        "JavaScript": f"function {name}(input) {{\n  // Write your solution here\n}}\n",
+        "TypeScript": f"function {name}(input: any): any {{\n  // Write your solution here\n}}\n",
+        "Java": f"static Object {name}(Object input) {{\n    // Write your solution here\n    return null;\n}}\n",
+        "Go": f"func {name}(input interface{{}}) interface{{}} {{\n\t// Write your solution here\n\treturn nil\n}}\n",
+        "Kotlin": f"fun {name}(input: Any): Any {{\n    // Write your solution here\n}}\n",
+        "C++": f"auto {name}(auto input) {{\n    // Write your solution here\n}}\n",
+    }
+    return templates.get(lang, f"// Write your solution here\n")
 
 
 def _short_ack(text: str) -> str:

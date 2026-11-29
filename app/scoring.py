@@ -57,7 +57,7 @@ NO_INVENTING = (
 
 def code_check(answer: str) -> str:
     """For coding answers: does the submitted Python parse? (A real check, given to the judge as a fact.)"""
-    m = re.search(r"```(?:python)?\n(.*?)```", answer, re.S)
+    m = re.search(r"```[a-z+]*\n(.*?)```", answer, re.S)
     code = m.group(1) if m else answer
     lines = [ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     try:
@@ -68,10 +68,10 @@ def code_check(answer: str) -> str:
 
 
 CODE_NOTE = (
-    "This is a coding answer: Python code, possibly followed by the candidate's spoken explanation. relevance = "
+    "This is a coding answer: code (language given below), possibly followed by the candidate's spoken explanation. relevance = "
     "does the code solve the task; depth = edge cases, reasoning and complexity; specificity = correct, concrete "
     "code rather than pseudo-code; clarity = readable code and explanation. Trace the code on the example in the "
-    "task. A syntax error caps relevance at 3. In better_answer, show a short corrected solution in Python."
+    "task. A syntax error caps relevance at 3. In better_answer, show a short corrected solution in the same language."
 )
 
 
@@ -92,7 +92,8 @@ def score_turn(turn: dict, job_text: str, mode: str, profile_text: str = "") -> 
     extra = ""
     if turn.get("format") == "code":
         system += "\n" + CODE_NOTE
-        extra = "\n\n" + code_check(turn["answer"])
+        lang = turn.get("language") or "Python"
+        extra = f"\n\nLanguage: {lang}." + ("\n" + code_check(turn["answer"]) if lang == "Python" else " (no automatic syntax check for this language)")
     out = _llm(0.0).with_structured_output(AnswerScore).invoke(
         [
             ("system", system),

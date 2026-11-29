@@ -35,6 +35,8 @@ from pydantic import BaseModel, Field
 from . import db, voice
 from .extract import clean, job_text, parse_job, parse_resume, pdf_to_text, profile_text
 from .graph import build_graph
+from .llm import get_llm
+from .schemas import Hint, Tip
 from .llm import MODEL, OLLAMA_URL
 from .modes import MODES, normalize, public_modes
 from .questions import warm_up as warm_questions
@@ -231,7 +233,8 @@ def start(req: StartRequest) -> dict:
 
 
 def _public_settings(s: dict) -> dict:
-    return {k: s[k] for k in ("label", "difficulty", "topics", "followups", "answer_seconds", "warm_up")}
+    return {k: s[k] for k in ("label", "difficulty", "tone", "topics", "followups", "answer_seconds", "warm_up", "hints",
+                              "practice_feedback", "coding_language")}
 
 
 @app.post("/api/interviews/{iid}/answer")
@@ -242,8 +245,45 @@ def answer(iid: str, req: AnswerRequest) -> dict:
     if row["status"] != "in_progress":
         raise HTTPException(409, "This interview has already finished")
     result = graph.invoke(Command(resume=req.answer), _config(iid))
-    db.update(iid, turns_json=graph.get_state(_config(iid)).values.get("turns", []))  # history stays current
-    return _next_or_done(iid, result)
+    turns = graph.get_state(_config(iid)).values.get("turns", [])
+    db.update(iid, turns_json=turns)  # history stays current
+    out = _next_or_done(iid, result)
+    settings = graph.get_state(_config(iid)).values.get("settings") or {}
+    if settings.get("practice_feedback") and turns and len(turns[-1]["answer"].split()) >= 4:
+        out["tip"] = _coach_tip(turns[-1])  # practice mode: a short tip after each answer
+    return out
+
+
+def _coach_tip(turn: dict) -> str:
+    try:
+        r = get_llm(0.3).with_structured_output(Tip).invoke([
+            ("system", "You are a kind interview coach giving one short tip after a practice answer. Speak to the candidate as 'you'. "
+                       "Do not score. Say what to add or do differently, in one sentence."),
+            ("user", f"Question: {turn['question']}\nAnswer ({'code' if turn.get('format') == 'code' else 'spoken'}): {turn['answer'][:1500]}"
+                     + ("\nFor code, the tip is about edge cases, naming, complexity or testing the code, not about the task itself." if turn.get("format") == "code" else "")),
+        ])
+        return r.tip.strip()
+    except Exception:
+        return ""
+
+
+@app.post("/api/interviews/{iid}/hint")
+def hint(iid: str) -> dict:
+    """A short nudge for the current question, without giving the answer (setting: hints)."""
+    row = db.get(iid)
+    if not row or row["status"] != "in_progress":
+        raise HTTPException(404, "No interview in progress with that id")
+    snapshot = graph.get_state(_config(iid))
+    pending = [i.value for task in snapshot.tasks for i in task.interrupts]
+    if not pending:
+        raise HTTPException(409, "No question is waiting")
+    q = pending[0]
+    r = get_llm(0.4).with_structured_output(Hint).invoke([
+        ("system", "You are an interviewer giving a hint to a candidate who is stuck. Give one short nudge that helps them start "
+                   "(a direction, a first step or a concept to think about). Never give the answer or the solution."),
+        ("user", f"Question: {q['question']}"),
+    ])
+    return {"hint": r.hint.strip()}
 
 
 @app.post("/api/interviews/{iid}/end")
