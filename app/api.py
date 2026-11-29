@@ -36,7 +36,7 @@ from . import db, voice
 from .extract import clean, job_text, parse_job, parse_resume, pdf_to_text, profile_text
 from .graph import build_graph
 from .llm import MODEL, OLLAMA_URL
-from .modes import MODES, get_mode, public_modes
+from .modes import MODES, normalize, public_modes
 from .questions import warm_up as warm_questions
 from .scoring import score_interview
 
@@ -66,7 +66,8 @@ class JobRequest(BaseModel):
 class StartRequest(BaseModel):
     profile: dict
     job: dict
-    mode: str = "standard"
+    mode: str = "standard"  # the base preset
+    settings: dict | None = None  # custom overrides (see modes.normalize); None = the preset as is
 
 
 class AnswerRequest(BaseModel):
@@ -211,21 +212,26 @@ def _finish(iid: str) -> None:
 def start(req: StartRequest) -> dict:
     if req.mode not in MODES:
         raise HTTPException(400, "Unknown mode")
+    settings = normalize(req.settings, req.mode)
     iid = uuid.uuid4().hex[:12]
-    db.create_interview(iid, req.mode, req.profile, req.job)
+    db.create_interview(iid, settings["difficulty"], req.profile, req.job, settings)
     result = graph.invoke(
         {
             "job_text": job_text(req.job),
             "profile_text": profile_text(req.profile),
             "candidate_name": (req.profile.get("name") or "").split(" ")[0],
-            "mode": req.mode,
+            "mode": settings["difficulty"],
+            "settings": settings,
         },
         _config(iid),
     )
-    mode = get_mode(req.mode)
     out = _next_or_done(iid, result)
-    out["settings"] = {"answer_seconds": mode["answer_seconds"], "label": mode["label"], "topics": mode["topics"]}
+    out["settings"] = _public_settings(settings)
     return out
+
+
+def _public_settings(s: dict) -> dict:
+    return {k: s[k] for k in ("label", "difficulty", "topics", "followups", "answer_seconds", "warm_up")}
 
 
 @app.post("/api/interviews/{iid}/answer")
@@ -262,12 +268,12 @@ def current_question(iid: str) -> dict:
     pending = [i.value for task in snapshot.tasks for i in task.interrupts]
     if not pending:
         return {"id": iid, "done": True}
-    mode = get_mode(row["mode"])
+    settings = snapshot.values.get("settings") or normalize(None, row["mode"])
     return {
         "id": iid,
         "done": False,
         **pending[0],
-        "settings": {"answer_seconds": mode["answer_seconds"], "label": mode["label"], "topics": mode["topics"]},
+        "settings": _public_settings(settings),
         "job_title": row["job_title"],
     }
 

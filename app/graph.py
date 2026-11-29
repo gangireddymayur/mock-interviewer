@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .llm import get_llm
-from .modes import get_mode
+from .modes import QUESTION_TYPES, normalize
 from .questions import similar_questions
 from .schemas import Decision, Question, Topics
 
@@ -38,6 +38,7 @@ class InterviewState(TypedDict, total=False):
     profile_text: str
     candidate_name: str
     mode: str
+    settings: dict  # full interview settings (preset or custom), see modes.normalize
     topics: list[str]
     topic_index: int
     followups_used: int
@@ -62,29 +63,39 @@ def _transcript(turns: list[dict], limit: int = 6) -> str:
     return "\n".join(f"Q: {t['question']}\nA: {t['answer']}" for t in turns[-limit:])
 
 
+def _settings(state: InterviewState) -> dict:
+    return state.get("settings") or normalize(None, state.get("mode", "standard"))
+
+
 def _style(state: InterviewState) -> str:
-    return f"{INTERVIEWER} Interview mode: {get_mode(state['mode'])['label']}. {get_mode(state['mode'])['style']}"
+    s = _settings(state)
+    return f"{INTERVIEWER} Difficulty: {s['difficulty']}. {s['style']}"
 
 
 def plan_topics(state: InterviewState) -> dict:
-    n = get_mode(state["mode"])["topics"]
+    s = _settings(state)
+    n = s["topics"]
+    kinds = "\n".join(f"- {QUESTION_TYPES[t]}" for t in s["question_types"])
+    focus = f"\nThe candidate asked to focus especially on: {s['focus']}. Include these where they fit the job.\n" if s["focus"] else ""
     llm = get_llm(0.3).with_structured_output(Topics)
     out = llm.invoke(
         [
             ("system", _style(state)),
             (
                 "user",
-                f"Pick exactly {n} topics for this interview, most important first. Mix two kinds:\n"
-                "- requirements of the JOB that the resume does NOT clearly prove (for example a framework or "
-                "cloud platform the job asks for), to test real gaps;\n"
-                "- the candidate's own work on the resume that is most relevant to this job.\n"
+                f"Pick exactly {n} topics for this interview, most important first, spread across these kinds "
+                f"of questions:\n{kinds}\n"
+                "For technical topics, prefer requirements of the JOB that the resume does NOT clearly prove (for example "
+                "a framework or cloud platform the job asks for), to test real gaps. For project topics, pick the "
+                "candidate's work that is most relevant to this job. Behavioural topics are named by the skill, like "
+                f"'Handling a disagreement'.{focus}\n"
                 "Each topic is a short name of 2 to 6 words, like 'Agent orchestration with LangGraph'.\n\n"
                 f"JOB:\n{state['job_text']}\n\nCANDIDATE:\n{state['profile_text']}",
             ),
         ]
     )
     topics = [t.strip() for t in out.topics if t.strip()][:n] or ["Relevant experience"]
-    return {"topics": [WARM_UP] + topics, "topic_index": 0, "followups_used": 0, "turns": [], "done": False}
+    return {"topics": ([WARM_UP] if s["warm_up"] else []) + topics, "topic_index": 0, "followups_used": 0, "turns": [], "done": False}
 
 
 def write_question(state: InterviewState) -> dict:
@@ -94,7 +105,7 @@ def write_question(state: InterviewState) -> dict:
             "current_question": "To start, could you tell me a little about yourself and what you've been working on recently?",
             "question_kind": "main",
         }
-    mode = get_mode(state["mode"])
+    mode = _settings(state)
     examples = similar_questions(topic, state["job_text"][:300], mode["bank_levels"])
     example_text = "\n".join(f"- {q}" for q in examples) or "(none)"
     llm = get_llm(0.6).with_structured_output(Question)
@@ -107,7 +118,9 @@ def write_question(state: InterviewState) -> dict:
                 "Write the main question for this topic: exactly ONE question, one sentence, at most 30 words, "
                 "the way a person would say it out loud. Make it specific to this job. If the candidate's profile "
                 "shows related work, ask about that work. If it does NOT show this topic, never assume they used "
-                "it: ask how they would approach it or what they know about it. Don't repeat anything already asked.\n\n"
+                "it: ask how they would approach it or what they know about it. For a behavioural topic, ask for a real "
+                "example ('Tell me about a time...'). For a system design topic, give a concrete design task. "
+                "Don't repeat anything already asked.\n\n"
                 f"Examples of good questions on similar topics at this level (for style and difficulty; don't copy):\n"
                 f"{example_text}\n\n"
                 f"JOB:\n{state['job_text']}\n\nCANDIDATE:\n{state['profile_text']}\n\n"
@@ -144,7 +157,7 @@ def wait_for_answer(state: InterviewState) -> dict:
 
 def decide(state: InterviewState) -> dict:
     last = state["turns"][-1]
-    max_followups = get_mode(state["mode"])["followups"]
+    max_followups = _settings(state)["followups"]
     next_topic = {"topic_index": state["topic_index"] + 1, "followups_used": 0, "next": "next_topic"}
     if last["topic"] == WARM_UP or state["followups_used"] >= max_followups or len(last["answer"].split()) < 4:
         return next_topic

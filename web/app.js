@@ -10,7 +10,7 @@ const store = {  // per-tab state for the interview being set up
   get(k, d = null) { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-const DEFAULT_PREFS = { mode: "standard", voice: true, speak: true, camera: true };
+const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true };
 const prefsStore = {  // settings remembered on this computer
   get() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("prefs") || "{}") }; } catch { return { ...DEFAULT_PREFS }; } },
   set(p) { try { localStorage.setItem("prefs", JSON.stringify(p)); } catch {} },
@@ -42,7 +42,7 @@ function toast(msg, ms = 3500) {
 const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
-const modeBadge = (m) => `<span class="badge badge-${esc(m)}">${esc(m[0].toUpperCase() + m.slice(1))}</span>`;
+const modeBadge = (m, label) => `<span class="badge badge-${esc(m || "standard")}">${esc(label || (m ? m[0].toUpperCase() + m.slice(1) : "Standard"))}</span>`;
 const scoreClass = (v) => (v >= 75 ? "s-hi" : v >= 50 ? "s-mid" : "s-lo");
 const CRITERIA = ["relevance", "depth", "specificity", "clarity"];
 const avg5 = (s) => CRITERIA.reduce((a, c) => a + s[c], 0) / CRITERIA.length;
@@ -176,7 +176,7 @@ async function interviewsView() {
         <tbody>${rows.map((r) => `
           <tr class="click" data-id="${esc(r.id)}" data-status="${esc(r.status)}">
             <td><b>${esc(r.job_title || "Interview")}</b>${r.company ? `<div class="faint">${esc(r.company)}</div>` : ""}</td>
-            <td>${modeBadge(r.mode)}</td>
+            <td>${modeBadge(r.mode, r.preset)}</td>
             <td class="muted">${fmtDate(r.created_at)}</td>
             <td class="muted">${r.questions}</td>
             <td>${r.status === "done" ? `<span class="score-pill ${scoreClass(r.score)}">${r.score}/100</span>`
@@ -330,47 +330,6 @@ async function profilePage() {
   saved ? view(saved.profile, saved.updated_at) : upload();
 }
 
-// ---------- settings ----------
-
-async function settingsView() {
-  const prefs = prefsStore.get();
-  app.innerHTML = loading("Checking your setup…");
-  const [modes, health] = await Promise.all([api("/modes").catch(() => ({})), api("/health").catch(() => ({}))]);
-  app.innerHTML = `
-    <div class="section-head"><div><h1>Settings</h1><p class="muted" style="margin:0">Your defaults for new interviews. You can still change them before each one.</p></div></div>
-    <div class="card">
-      <h3>Default difficulty</h3>
-      <div class="grid grid-3" style="margin-top:12px">${Object.entries(modes).map(([k, m]) => `
-        <div class="card mode ${prefs.mode === k ? "selected" : ""}" data-mode="${k}" style="padding:16px">
-          <div class="row-between"><b>${esc(m.label)}</b>${modeBadge(k)}</div>
-          <div class="faint" style="margin-top:6px">${m.topics} topics · ${Math.round(m.answer_seconds / 60)} min per answer · ${esc(m.minutes)}</div>
-        </div>`).join("")}</div>
-    </div>
-    <div class="grid grid-2" style="margin-top:16px">
-      <div class="card">
-        <h3>Voice and camera</h3>
-        <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
-        <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
-        <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
-      </div>
-      <div class="card">
-        <h3>System</h3>
-        <div class="stack" style="margin-top:12px">
-          <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
-          <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
-          <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
-          <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
-        </div>
-        <p class="faint" style="margin-top:14px">Your resume, interviews and reports are stored only on this computer, in the project's <code>data/</code> folder.</p>
-      </div>
-    </div>`;
-  app.onclick = (e) => {
-    const card = e.target.closest("[data-mode]");
-    if (card) { prefs.mode = card.dataset.mode; prefsStore.set(prefs); $$(".mode").forEach((c) => c.classList.toggle("selected", c === card)); toast("Default difficulty saved"); }
-  };
-  ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
-}
-
 // ---------- new interview, step 1: which resume ----------
 
 async function resumeStep() {
@@ -451,6 +410,153 @@ function jobView() {
   job ? show(job) : edit();
 }
 
+// ---------- interview presets: built-in (Easy, Standard, Hard) and custom (saved on this computer) ----------
+
+const customPresets = {
+  all() { try { return JSON.parse(localStorage.getItem("presets") || "[]"); } catch { return []; } },
+  save(list) { try { localStorage.setItem("presets", JSON.stringify(list)); } catch {} },
+  upsert(p) { const list = this.all().filter((x) => x.id !== p.id); list.push(p); this.save(list); },
+  remove(id) { this.save(this.all().filter((x) => x.id !== id)); },
+};
+const TYPE_LABELS = { technical: "Technical concepts", projects: "Your projects & experience", system_design: "System design", behavioral: "Behavioural" };
+
+// every preset as {key, label, difficulty, topics, followups, answer_seconds, question_types, focus, warm_up, custom}
+function allPresets(meta) {
+  const built = Object.entries(meta.presets).map(([k, p]) => ({ key: k, ...p, custom: false }));
+  const custom = customPresets.all().map((p) => ({ key: `custom:${p.id}`, ...p, custom: true }));
+  return [...built, ...custom];
+}
+const presetByKey = (meta, key) => allPresets(meta).find((p) => p.key === key) || allPresets(meta).find((p) => p.key === "standard");
+const estMinutes = (s) => {
+  const turns = s.topics * (1 + s.followups * 0.6) + (s.warm_up ? 1 : 0);
+  return `about ${Math.max(5, Math.round((turns * 2.2) / 5) * 5)} minutes`;
+};
+const presetSummary = (p) => `${p.topics} topic${p.topics === 1 ? "" : "s"} · ${p.followups} follow-up${p.followups === 1 ? "" : "s"} each · ${p.answer_seconds >= 60 ? `${+(p.answer_seconds / 60).toFixed(1)} min` : `${p.answer_seconds} s`} per answer`;
+
+function presetCard(p, selected, actions = "") {
+  return `<div class="card mode ${selected ? "selected" : ""}" data-preset="${esc(p.key)}" style="padding:16px 18px">
+    <div class="row-between"><b>${esc(p.label)}</b>${modeBadge(p.difficulty)}</div>
+    <div class="faint" style="margin-top:6px">${esc(presetSummary(p))}</div>
+    <div class="chips" style="margin-top:8px">${p.question_types.map((t) => `<span class="chip">${esc(TYPE_LABELS[t] || t)}</span>`).join("")}${p.focus ? `<span class="chip chip-accent">Focus: ${esc(p.focus)}</span>` : ""}</div>
+    <div class="row-between" style="margin-top:10px"><span class="faint">${esc(estMinutes(p))}${p.warm_up ? "" : " · no warm-up"}</span><span class="row" style="gap:4px">${actions}</span></div>
+  </div>`;
+}
+
+// the settings form; returns a function that reads the current values
+function settingsForm(container, start, { withName = false } = {}) {
+  const s = { ...start, question_types: [...start.question_types] };
+  const draw = () => {
+    container.innerHTML = `
+      ${withName ? `<label class="field"><span>Preset name</span><input type="text" id="f-label" value="${esc(s.label)}" maxlength="40" placeholder="Backend deep dive"></label>` : ""}
+      <div class="grid grid-2" style="margin-top:${withName ? 14 : 0}px">
+        <div>
+          <span class="flabel">Difficulty</span>
+          <div class="seg">${["easy", "standard", "hard"].map((d) => `<button type="button" class="${s.difficulty === d ? "on" : ""}" data-diff="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`).join("")}</div>
+          <p class="faint" style="margin-top:6px">${{ easy: "Friendly, fundamentals, no trick questions.", standard: "Like a real first-round screen.", hard: "Senior-level: trade-offs, edge cases, numbers." }[s.difficulty]}</p>
+        </div>
+        <label class="field"><span>Focus areas (optional)</span><input type="text" id="f-focus" value="${esc(s.focus)}" maxlength="300" placeholder="LangGraph, AWS, SQL"></label>
+      </div>
+      <div class="grid grid-3" style="margin-top:14px">
+        <label class="field"><span>Topics <b id="v-topics" class="vnum">${s.topics}</b></span><input type="range" id="f-topics" min="1" max="8" step="1" value="${s.topics}"></label>
+        <label class="field"><span>Follow-ups per topic <b id="v-followups" class="vnum">${s.followups}</b></span><input type="range" id="f-followups" min="0" max="3" step="1" value="${s.followups}"></label>
+        <label class="field"><span>Time per answer <b id="v-secs" class="vnum">${mmss(s.answer_seconds)}</b></span><input type="range" id="f-secs" min="30" max="600" step="30" value="${s.answer_seconds}"></label>
+      </div>
+      <div style="margin-top:14px"><span class="flabel">Question types</span>
+        <div class="chips" style="margin-top:6px">${Object.entries(TYPE_LABELS).map(([k, v]) => `<label class="chip check-chip ${s.question_types.includes(k) ? "chip-accent" : ""}"><input type="checkbox" data-type="${k}" ${s.question_types.includes(k) ? "checked" : ""}>${v}</label>`).join("")}</div>
+      </div>
+      <div class="row-between" style="margin-top:14px">
+        <label class="row" style="gap:10px; cursor:pointer"><label class="switch"><input type="checkbox" id="f-warm" ${s.warm_up ? "checked" : ""}><span></span></label><span><b>Warm-up question</b> <span class="faint">"Tell me about yourself"</span></span></label>
+        <span class="faint" id="f-est">${esc(estMinutes(s))}</span>
+      </div>`;
+    container.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = () => { s.difficulty = b.dataset.diff; draw(); }));
+    const bind = (id, key, show) => { $(id, container).oninput = (e) => { s[key] = +e.target.value; $(show, container).textContent = key === "answer_seconds" ? mmss(s[key]) : s[key]; $("#f-est", container).textContent = estMinutes(s); }; };
+    bind("#f-topics", "topics", "#v-topics"); bind("#f-followups", "followups", "#v-followups"); bind("#f-secs", "answer_seconds", "#v-secs");
+    $("#f-focus", container).oninput = (e) => (s.focus = e.target.value);
+    if (withName) $("#f-label", container).oninput = (e) => (s.label = e.target.value);
+    $("#f-warm", container).onchange = (e) => { s.warm_up = e.target.checked; $("#f-est", container).textContent = estMinutes(s); };
+    container.querySelectorAll("[data-type]").forEach((c) => (c.onchange = () => {
+      const t = c.dataset.type;
+      s.question_types = c.checked ? [...new Set([...s.question_types, t])] : s.question_types.filter((x) => x !== t);
+      if (!s.question_types.length) { s.question_types = [t]; toast("Keep at least one question type."); }
+      draw();
+    }));
+  };
+  draw();
+  return () => ({ ...s, label: (s.label || "").trim() });
+}
+
+// ---------- settings ----------
+
+async function settingsView() {
+  const prefs = prefsStore.get();
+  app.innerHTML = loading("Checking your setup…");
+  const [meta, health] = await Promise.all([api("/modes").catch(() => null), api("/health").catch(() => ({}))]);
+  if (!meta) { app.innerHTML = `<div class="card">Couldn't reach the server.</div>`; return; }
+
+  const draw = (editing = null) => {
+    const presets = allPresets(meta);
+    if (!presets.some((p) => p.key === prefs.preset)) prefs.preset = "standard";
+    app.innerHTML = `
+      <div class="section-head"><div><h1>Settings</h1><p class="muted" style="margin:0">Your defaults for new interviews. You can still change them before each one.</p></div></div>
+      <div class="card">
+        <div class="row-between"><div><h3 style="margin:0">Interview presets</h3><p class="faint" style="margin:2px 0 0">Click one to make it your default. Custom presets are saved on this computer.</p></div>
+          <button class="btn btn-primary btn-sm" id="new-preset">＋ New preset</button></div>
+        <div class="grid grid-3" style="margin-top:14px">${presets.map((p) => presetCard(p, p.key === prefs.preset,
+          p.custom ? `<button class="btn btn-ghost btn-sm" data-edit="${esc(p.key)}">Edit</button><button class="btn btn-ghost btn-sm btn-danger" data-delete="${esc(p.key)}">Delete</button>` : `<span class="faint">Built-in</span>`)).join("")}</div>
+        ${editing ? `<div class="card editor-card" style="margin-top:16px"><h3>${editing.id ? "Edit preset" : "New preset"}</h3><div id="preset-form" style="margin-top:12px"></div>
+          <div class="row-between" style="margin-top:16px"><button class="btn btn-ghost" id="cancel-preset">Cancel</button><button class="btn btn-primary" id="save-preset">Save preset</button></div></div>` : ""}
+      </div>
+      <div class="grid grid-2" style="margin-top:16px">
+        <div class="card">
+          <h3>Voice and camera</h3>
+          <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
+        </div>
+        <div class="card">
+          <h3>System</h3>
+          <div class="stack" style="margin-top:12px">
+            <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
+            <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
+            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
+            <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
+          </div>
+          <p class="faint" style="margin-top:14px">Your resume, interviews and reports are stored only on this computer, in the project's <code>data/</code> folder.</p>
+        </div>
+      </div>`;
+    let read = null;
+    if (editing) { read = settingsForm($("#preset-form"), editing, { withName: true }); $("#preset-form").scrollIntoView({ block: "center", behavior: "smooth" }); }
+    $("#new-preset").onclick = () => draw({ ...presetByKey(meta, prefs.preset), label: "", id: null });
+    if (editing) {
+      $("#cancel-preset").onclick = () => draw();
+      $("#save-preset").onclick = () => {
+        const v = read();
+        if (!v.label) return toast("Give the preset a name.");
+        const id = editing.id || Math.random().toString(36).slice(2, 9);
+        customPresets.upsert({ id, label: v.label, difficulty: v.difficulty, topics: v.topics, followups: v.followups, answer_seconds: v.answer_seconds, question_types: v.question_types, focus: v.focus, warm_up: v.warm_up });
+        prefs.preset = `custom:${id}`; prefsStore.set(prefs);
+        toast("Preset saved and set as your default"); draw();
+      };
+    }
+    app.onclick = (e) => {
+      const ed = e.target.closest("[data-edit]");
+      if (ed) { e.stopPropagation(); const p = presetByKey(meta, ed.dataset.edit); return draw({ ...p, id: p.key.slice(7) }); }
+      const del = e.target.closest("[data-delete]");
+      if (del) {
+        e.stopPropagation();
+        if (!confirm("Delete this preset?")) return;
+        customPresets.remove(del.dataset.delete.slice(7));
+        if (prefs.preset === del.dataset.delete) { prefs.preset = "standard"; prefsStore.set(prefs); }
+        return draw();
+      }
+      const card = e.target.closest("[data-preset]");
+      if (card && !editing) { prefs.preset = card.dataset.preset; prefsStore.set(prefs); toast("Default preset saved"); draw(); }
+    };
+    ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
+  };
+  draw();
+}
+
 // ---------- new interview, step 3: setup ----------
 
 async function setupView() {
@@ -459,50 +565,75 @@ async function setupView() {
   if (!job) { location.hash = "#/new/job"; return; }
   const prefs = prefsStore.get();
   app.innerHTML = steps(2) + loading("Checking your setup…");
-  const [modes, health] = await Promise.all([api("/modes").catch(() => ({})), api("/health").catch(() => ({}))]);
-  const desc = { easy: "Friendly and focused on fundamentals.", standard: "Like a real first-round screen.", hard: "Senior-level depth, trade-offs and edge cases." };
-  app.innerHTML = steps(2) + `
-    <div class="section-head"><div><h1>Set up your interview</h1><p class="muted" style="margin:0">${esc(profile.name || "You")} for <b>${esc(job.title)}</b>${job.company ? ` at ${esc(job.company)}` : ""}</p></div></div>
-    <div class="grid grid-3">${Object.entries(modes).map(([k, m]) => `
-      <div class="card mode ${prefs.mode === k ? "selected" : ""}" data-mode="${k}">
-        <div class="row-between"><h2 style="margin:0">${esc(m.label)}</h2>${modeBadge(k)}</div>
-        <p class="muted" style="margin-top:6px">${desc[k] || ""}</p>
-        <ul><li><b>${m.topics}</b> topics plus a warm-up</li><li>Up to <b>${m.followups}</b> follow-up${m.followups > 1 ? "s" : ""} per topic</li><li><b>${Math.round(m.answer_seconds / 60)} min</b> per answer</li><li>${esc(m.minutes)}</li></ul>
-      </div>`).join("")}
-    </div>
-    <div class="grid grid-2" style="margin-top:16px">
+  const [meta, health] = await Promise.all([api("/modes").catch(() => null), api("/health").catch(() => ({}))]);
+  if (!meta) { app.innerHTML = `<div class="card">Couldn't reach the server.</div>`; return; }
+  let selected = presetByKey(meta, prefs.preset).key;
+  let custom = null;  // settings tweaked for this interview only
+  let read = null;
+
+  const draw = () => {
+    const presets = allPresets(meta);
+    const base = presetByKey(meta, selected);
+    app.innerHTML = steps(2) + `
+      <div class="section-head"><div><h1>Set up your interview</h1><p class="muted" style="margin:0">${esc(profile.name || "You")} for <b>${esc(job.title)}</b>${job.company ? ` at ${esc(job.company)}` : ""}</p></div></div>
       <div class="card">
-        <h3>Options</h3>
-        <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
-        <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
-        <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
+        <div class="row-between"><h3 style="margin:0">Choose a preset</h3><a href="#/settings" class="faint">Manage presets →</a></div>
+        <div class="grid grid-3" style="margin-top:14px">${presets.map((p) => presetCard(p, p.key === selected)).join("")}</div>
+        <div style="margin-top:16px">${custom
+          ? `<div class="card editor-card"><div class="row-between"><h3 style="margin:0">Customise this interview</h3><button class="btn btn-ghost btn-sm" id="reset">Reset to ${esc(base.label)}</button></div><div id="custom-form" style="margin-top:12px"></div>
+             <div class="row" style="margin-top:14px; justify-content:flex-end"><button class="btn btn-sm" id="save-as">Save as a preset</button></div></div>`
+          : `<button class="btn" id="customise">Customise this interview</button> <span class="faint" style="margin-left:8px">Change topics, follow-ups, time, question types or focus, just for this one.</span>`}</div>
       </div>
-      <div class="card">
-        <h3>System check</h3>
-        <div class="stack" style="margin-top:12px">
-          <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
-          <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
-          <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
-          <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
+      <div class="grid grid-2" style="margin-top:16px">
+        <div class="card">
+          <h3>Options</h3>
+          <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
+        </div>
+        <div class="card">
+          <h3>System check</h3>
+          <div class="stack" style="margin-top:12px">
+            <div class="check"><span class="dot ${health.ollama ? "ok" : "bad"}"></span>Ollama ${health.ollama ? "running" : "not running: start Ollama"}</div>
+            <div class="check"><span class="dot ${health.model_ready ? "ok" : "bad"}"></span>Model ${esc(health.model || "")} ${health.model_ready ? "ready" : "not downloaded"}</div>
+            <div class="check"><span class="dot ${health.server_voice ? "ok" : ""}"></span>${health.server_voice ? `Interviewer voice: ${esc(health.voice_name)}` : "Interviewer voice: your browser's voice"}</div>
+            <div class="check"><span class="dot ok"></span>Speech to text: Whisper ${esc(health.speech_to_text || "")} (local)</div>
+          </div>
         </div>
       </div>
-    </div>
-    <div class="row-between" style="margin-top:24px"><a class="btn btn-ghost" href="#/new/job">Back</a><button class="btn btn-primary btn-lg" id="start">Start interview</button></div>`;
+      <div class="row-between" style="margin-top:24px"><a class="btn btn-ghost" href="#/new/job">Back</a><button class="btn btn-primary btn-lg" id="start">Start interview</button></div>`;
 
-  app.onclick = (e) => {
-    const card = e.target.closest("[data-mode]");
-    if (card) { prefs.mode = card.dataset.mode; prefsStore.set(prefs); $$(".mode").forEach((c) => c.classList.toggle("selected", c === card)); }
+    read = custom ? settingsForm($("#custom-form"), custom) : null;
+    if (custom) {
+      $("#reset").onclick = () => { custom = null; draw(); };
+      $("#save-as").onclick = () => {
+        const v = read(); const name = prompt("Name for this preset:", `${base.label} (custom)`);
+        if (!name?.trim()) return;
+        const id = Math.random().toString(36).slice(2, 9);
+        customPresets.upsert({ id, label: name.trim().slice(0, 40), difficulty: v.difficulty, topics: v.topics, followups: v.followups, answer_seconds: v.answer_seconds, question_types: v.question_types, focus: v.focus, warm_up: v.warm_up });
+        selected = `custom:${id}`; prefs.preset = selected; prefsStore.set(prefs); custom = null; toast("Preset saved"); draw();
+      };
+    } else {
+      $("#customise").onclick = () => { custom = { ...presetByKey(meta, selected) }; draw(); };
+    }
+    app.onclick = (e) => {
+      const card = e.target.closest("[data-preset]");
+      if (card) { selected = card.dataset.preset; prefs.preset = selected; prefsStore.set(prefs); if (custom) custom = { ...presetByKey(meta, selected) }; draw(); }
+    };
+    ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
+    $("#start").onclick = async () => {
+      if (!health.ollama || !health.model_ready) return toast("Start Ollama and download the model first.");
+      const chosen = read ? { ...read(), label: `${presetByKey(meta, selected).label} (customised)` } : presetByKey(meta, selected);
+      const settings = { label: chosen.label, difficulty: chosen.difficulty, topics: chosen.topics, followups: chosen.followups, answer_seconds: chosen.answer_seconds, question_types: chosen.question_types, focus: chosen.focus, warm_up: chosen.warm_up };
+      const btn = $("#start"); btn.disabled = true; btn.innerHTML = `<span class="spinner" style="border-top-color:#fff"></span> Preparing your interview…`;
+      try {
+        const res = await api("/interviews", { json: { profile, job, mode: chosen.difficulty, settings } });
+        store.set(`room:${res.id}`, { first: res, settings: res.settings, prefs, name: (profile.name || "").split(" ")[0], title: job.title });
+        location.hash = `#/interview/${res.id}`;
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Start interview"; }
+    };
   };
-  ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
-  $("#start").onclick = async () => {
-    if (!health.ollama || !health.model_ready) return toast("Start Ollama and download the model first.");
-    const btn = $("#start"); btn.disabled = true; btn.innerHTML = `<span class="spinner" style="border-top-color:#fff"></span> Preparing your interview…`;
-    try {
-      const res = await api("/interviews", { json: { profile, job, mode: prefs.mode } });
-      store.set(`room:${res.id}`, { first: res, settings: res.settings, prefs, name: (profile.name || "").split(" ")[0], title: job.title });
-      location.hash = `#/interview/${res.id}`;
-    } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Start interview"; }
-  };
+  draw();
 }
 
 // ---------- the interview room ----------
@@ -524,7 +655,7 @@ async function roomView(id) {
     <div class="room">
       <div class="room-top">
         <div class="brand"><span class="brand-mark">AI</span><span>Mock Interviewer</span></div>
-        <div class="right">${modeBadge(prefs.mode || "standard")}<span class="clock">⏱ <span id="clock">0:00</span></span><button class="btn btn-sm" id="end">End interview</button></div>
+        <div class="right">${modeBadge(settings.difficulty, settings.label)}<span class="clock">⏱ <span id="clock">0:00</span></span><button class="btn btn-sm" id="end">End interview</button></div>
       </div>
       <div class="room-main">
         <div class="orb-wrap"><div class="orb idle" id="orb"><div class="ring" id="ring"></div><div class="ring2"></div><div class="core">AI</div></div></div>
@@ -753,7 +884,7 @@ async function reportView(id) {
         <circle cx="66" cy="66" r="56" stroke="${color}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - score / 100)}"/></svg>
         <div class="val"><div><b>${score}</b><span>out of 100</span></div></div></div>
       <div>
-        <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:6px">${modeBadge(row.mode)}<span class="faint">${fmtDate(row.created_at)} · ${turns.length} questions</span></div>
+        <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:6px">${modeBadge(row.mode, row.preset)}<span class="faint">${fmtDate(row.created_at)} · ${turns.length} questions</span></div>
         <h1 style="font-size:24px">${esc(row.job_title || "Interview")}${row.company ? ` <span class="muted" style="font-weight:500">at ${esc(row.company)}</span>` : ""}</h1>
         <p class="muted" style="margin:0">${esc(rep.summary || "")}</p>
       </div>

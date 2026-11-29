@@ -25,7 +25,7 @@ report with a better answer for every question.
 |---|---|
 | **Profile & resume** | Upload a PDF. It's read into an editable profile: roles, projects, skills, education. |
 | **Job description** | Paste any job post. It extracts the title, level, must-haves, nice-to-haves and what an interviewer would probe. |
-| **Three modes** | Easy, Standard or Hard: number of topics, follow-ups per topic, minutes per answer and interviewer style. |
+| **Presets and custom interviews** | Easy, Standard and Hard built in, plus your own saved presets: difficulty, number of topics, follow-ups per topic, time per answer, question types (technical, your projects, system design, behavioural), focus areas and an optional warm-up. Any preset can be tweaked for a single interview. |
 | **Interview room** | The AI speaks each question, you answer by voice (transcribed locally with Whisper) or by typing, with a timer, a camera preview and progress. |
 | **Report** | A score out of 100; per answer: relevance, depth, specificity and clarity (1–5), a strength, what to improve and a stronger answer. |
 | **Dashboard and history** | Every interview is saved: score trend, averages per criterion, weakest and strongest topics, focus areas. |
@@ -47,8 +47,9 @@ START -> plan_topics -> write_question -> wait_for_answer -> decide --+--> write
                                              +------------------------+--> finish -> END
 ```
 
-- **plan_topics**: a warm-up ("tell me about yourself"), then N topics (by mode): job requirements the resume
-  doesn't clearly prove, to test real gaps, plus the candidate's most relevant work.
+- **plan_topics**: an optional warm-up ("tell me about yourself"), then N topics spread over the chosen question
+  types and focus areas: job requirements the resume doesn't clearly prove, to test real gaps, the candidate's most
+  relevant work, design tasks and behavioural questions. All settings are clamped to safe ranges on the server.
 - **write_question**: one short question per topic. It retrieves similar questions from a question bank with
   **LlamaIndex** (local `nomic-embed-text` embeddings) as examples of the right style and difficulty. If the
   resume doesn't show a topic, it asks "how *would* you", never assuming experience.

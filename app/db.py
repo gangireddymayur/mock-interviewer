@@ -44,6 +44,11 @@ def init() -> None:
             );
             """
         )
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(interviews)")}
+        if "preset" not in cols:  # added with custom presets
+            c.execute("ALTER TABLE interviews ADD COLUMN preset TEXT")
+        if "settings_json" not in cols:
+            c.execute("ALTER TABLE interviews ADD COLUMN settings_json TEXT")
 
 
 def now() -> str:
@@ -82,12 +87,14 @@ def finished() -> list[dict]:
     return out
 
 
-def create_interview(iid: str, mode: str, profile: dict, job: dict) -> None:
+def create_interview(iid: str, mode: str, profile: dict, job: dict, settings: dict | None = None) -> None:
+    settings = settings or {}
     with _lock, _conn() as c:
         c.execute(
-            "INSERT INTO interviews (id, created_at, mode, job_title, company, status, profile_json, job_json, turns_json) "
-            "VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?, '[]')",
-            (iid, now(), mode, job.get("title", ""), job.get("company", ""), json.dumps(profile), json.dumps(job)),
+            "INSERT INTO interviews (id, created_at, mode, job_title, company, status, profile_json, job_json, turns_json, "
+            "preset, settings_json) VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?, '[]', ?, ?)",
+            (iid, now(), mode, job.get("title", ""), job.get("company", ""), json.dumps(profile), json.dumps(job),
+             settings.get("label", ""), json.dumps(settings)),
         )
 
 
@@ -106,7 +113,7 @@ def get(iid: str) -> dict | None:
     if not row:
         return None
     d = dict(row)
-    for k in ("profile_json", "job_json", "turns_json", "result_json"):
+    for k in ("profile_json", "job_json", "turns_json", "result_json", "settings_json"):
         d[k.removesuffix("_json")] = json.loads(d.pop(k)) if d.get(k) else None
     return d
 
@@ -114,7 +121,7 @@ def get(iid: str) -> dict | None:
 def list_all() -> list[dict]:
     with _conn() as c:
         rows = c.execute(
-            "SELECT id, created_at, mode, job_title, company, status, score, turns_json FROM interviews ORDER BY created_at DESC"
+            "SELECT id, created_at, mode, preset, job_title, company, status, score, turns_json FROM interviews ORDER BY created_at DESC"
         ).fetchall()
     out = []
     for r in rows:
