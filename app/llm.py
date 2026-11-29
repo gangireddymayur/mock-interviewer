@@ -9,7 +9,8 @@ import os
 from langchain_ollama import ChatOllama
 
 MODEL = os.environ.get("MODEL", "qwen3:8b")
+OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")  # another machine or a Docker service
 
 
-def get_llm(temperature: float = 0.4) -> ChatOllama:
-    return ChatOllama(model=MODEL, temperature=temperature, reasoning=False, num_ctx=8192)
+def get_llm(temperature: float = 0.4, num_ctx: int = 8192) -> ChatOllama:
+    return ChatOllama(model=MODEL, base_url=OLLAMA_URL, temperature=temperature, reasoning=False, num_ctx=num_ctx)

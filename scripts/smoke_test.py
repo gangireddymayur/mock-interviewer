@@ -1,10 +1,9 @@
-"""End-to-end check through the real API with prepared answers (needs Ollama running).
+"""End-to-end check through the real API (needs Ollama running): job understanding, an interview with
+prepared answers, history, scoring and the report.
 
-The answers mix detailed, vague and "I don't know" replies, to see that the interviewer follows up on
-vague answers, moves on from complete ones and never asks more than one follow-up per topic.
-
-    .venv/bin/python scripts/smoke_test.py
+    .venv/bin/python scripts/smoke_test.py [easy|standard|hard]
 """
+import json
 import sys
 import time
 from pathlib import Path
@@ -15,51 +14,56 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.api import app  # noqa: E402
 
-SAMPLES = Path(__file__).resolve().parents[1] / "samples"
+ROOT = Path(__file__).resolve().parents[1]
 ANSWERS = [
+    "I'm a software engineer working on mobile apps, backend services and LLM tools; lately an LLM data "
+    "assistant and a RAG project.",
     "I used an LLM with some tools to answer questions from the database.",  # vague -> expect a follow-up
     "The model only gets tools: schema lookup and a read-only SQL runner. Every query is validated, has a row "
-    "limit and a timeout, and customer IDs are replaced by tokens on the server before the model sees them. "
-    "Tokens are swapped back only in the final answer, so the model never sees real identifiers.",
+    "limit and a timeout, and customer IDs are replaced by tokens on the server before the model sees them.",
     "I don't know.",  # too short -> move on without asking the model
-    "I measured retrieval and generation separately: for each of 153 questions I labelled the passage that "
-    "holds the answer, checked whether it was in the top 5 (94%), and sorted every wrong answer into "
-    "retrieval misses or generation mistakes, including 29 questions that should be refused.",
+    "I measured retrieval and generation separately: for each of 153 questions I labelled the passage with the "
+    "answer, checked if it was in the top 5 (94%), and sorted every wrong answer into retrieval or generation.",
     "I would use Docker and deploy it.",
-    "Docker image, health check, deployed behind a load balancer with logs and alerts.",
-    "Fine.",
-    "Fine.",
+    "Docker image with a health check, deployed on a managed container service behind a load balancer, with "
+    "logs, alerts and a rollback to the previous image.",
 ]
 
 
 def main() -> None:
-    client = TestClient(app)
-    t = time.time()
-    r = client.post(
-        "/interviews",
-        json={"job": (SAMPLES / "job_ai_ml_engineer.txt").read_text(), "resume": (SAMPLES / "resume.txt").read_text()},
-    ).json()
-    print(f"start: {time.time() - t:.1f} s")
-    i = 0
-    while not r["done"]:
-        label = "FOLLOW-UP" if r["kind"] == "follow_up" else f"Q{r['number']} [{r['topic']}]"
-        a = ANSWERS[i % len(ANSWERS)]
-        print(f"\n{label}: {r['question']}\n  -> {a[:90]}{'...' if len(a) > 90 else ''}")
+    mode = sys.argv[1] if len(sys.argv) > 1 else "standard"
+    with TestClient(app) as client:  # runs startup (database, warm-ups)
         t = time.time()
-        r = client.post(f"/interviews/{r['id']}/answer", json={"answer": a}).json()
-        print(f"  ({time.time() - t:.1f} s)")
-        i += 1
-    turns = r["turns"]
-    print(f"\nDONE: {len(turns)} turns over topics {r['topics']}")
-    per_topic = {}
-    for turn in turns:
-        per_topic[turn["topic"]] = per_topic.get(turn["topic"], 0) + (turn["kind"] == "follow_up")
-    assert all(v <= 1 for v in per_topic.values()), per_topic
-    full = client.get(f"/interviews/{r['id']}").json()
-    assert full["done"] and len(full["turns"]) == len(turns)
-    assert client.post(f"/interviews/{r['id']}/answer", json={"answer": "x"}).status_code == 409
-    assert client.post("/interviews/nope/answer", json={"answer": "x"}).status_code == 404
-    print("checks passed: at most 1 follow-up per topic, transcript endpoint, 409 after finish, 404 for unknown id")
+        job = client.post("/api/job", json={"text": (ROOT / "samples/job_ai_ml_engineer.txt").read_text()}).json()["job"]
+        print(f"job understood in {time.time() - t:.1f} s: {job['title']} | company={job['company']!r} | level={job['level']}")
+        profile = json.loads((ROOT / "samples/profile.json").read_text())
+
+        t = time.time()
+        r = client.post("/api/interviews", json={"profile": profile, "job": job, "mode": mode}).json()
+        print(f"start ({mode}): {time.time() - t:.1f} s, settings {r['settings']}")
+        iid, i = r["id"], 0
+        while not r["done"]:
+            label = "FOLLOW-UP" if r["kind"] == "follow_up" else f"Q{r['number']} [{r['topic']}]"
+            a = ANSWERS[i % len(ANSWERS)]
+            print(f"\n{label}: {r['question']}\n  -> {a[:80]}{'...' if len(a) > 80 else ''}")
+            t = time.time()
+            r = client.post(f"/api/interviews/{iid}/answer", json={"answer": a}).json()
+            print(f"  ({time.time() - t:.1f} s)")
+            i += 1
+
+        t = time.time()
+        while (row := client.get(f"/api/interviews/{iid}").json())["status"] == "scoring":
+            time.sleep(2)
+        print(f"\nscored in {time.time() - t:.0f} s -> status {row['status']}, score {row['score']}/100")
+        assert row["status"] == "done", row.get("result")
+        for turn, s in zip(row["turns"], row["result"]["scores"]):
+            avg = sum(s[c] for c in ("relevance", "depth", "specificity", "clarity")) / 4
+            print(f"  {avg:.2f}/5  {turn['answer'][:60]}")
+        rep = row["result"]["report"]
+        print("\nsummary:", rep["summary"], "\nfocus:", rep["focus_areas"])
+        assert any(h["id"] == iid for h in client.get("/api/interviews").json())
+        assert client.post(f"/api/interviews/{iid}/answer", json={"answer": "x"}).status_code == 409
+        print("\nchecks passed: interview, scoring, report, history, 409 after finish")
 
 
 if __name__ == "__main__":

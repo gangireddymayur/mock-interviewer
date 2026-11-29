@@ -1,0 +1,108 @@
+{
+ "name": "Sample Candidate",
+ "headline": "Machine Learning & Full-Stack Engineer",
+ "summary": "Hyderabad, India \u00b7 Open to remote |  |  | LinkedIn | GitHub | Portfolio",
+ "skills": [
+  "Python",
+  "TypeScript",
+  "JavaScript",
+  "Java",
+  "Kotlin",
+  "SQL",
+  "Dart",
+  "PyTorch",
+  "ONNX Runtime",
+  "XGBoost",
+  "Scikit-Learn",
+  "YOLOv8",
+  "OpenCV",
+  "RAG",
+  "Embeddings",
+  "Vector Search",
+  "LLM Agents",
+  "LLM Evaluation",
+  "MCP",
+  "Ollama",
+  "Node.js",
+  "Express",
+  "FastAPI",
+  "REST APIs",
+  "PostgreSQL",
+  "MySQL",
+  "SQLite",
+  "DuckDB",
+  "Firebase",
+  "Android (Java",
+  "Jetpack Compose)",
+  "Capacitor",
+  "iOS WidgetKit",
+  "Flutter",
+  "React",
+  "Tailwind CSS",
+  "Git",
+  "GitHub Actions",
+  "Docker",
+  "Linux",
+  "Xcode",
+  "Android Studio",
+  "App Store Connect",
+  "Google Play Console"
+ ],
+ "experience": [
+  {
+   "role": "Machine Learning & Full-Stack Engineer",
+   "company": "Bharat Smart Services, Hyderabad",
+   "period": "Jan 2026 \u2013 Present",
+   "highlights": [
+    "Built NerveNet, a Claude-based data assistant sold to enterprise clients: customer IDs are tokenized server-side before the LLM sees them, and a read-only SQL gateway on MCP lets staff query live billing data in plain English.",
+    "Engineer on the Bharat Smart Services utility app (React, Capacitor), 500K+ downloads, 4.0\u2605 from 1.6K reviews; wrote native Java USB-serial drivers for IR meter dongles and camera OCR reading capture.",
+    "Built Bharat Smart Home, an IoT energy app (1K+ downloads, 5.0\u2605); I own the App Store and Play Store releases for both apps.",
+    "Led NILM energy disaggregation on 5-second smart-meter data: XGBoost beat CNNs and Transformers, reaching 96% F1 on geysers and ~85% on AC, fridge and washing machine."
+   ]
+  },
+  {
+   "role": "Android Developer",
+   "company": "Telangana State Police Academy (TGPA), Hyderabad",
+   "period": "Mar 2024 \u2013 Aug 2024",
+   "highlights": [
+    "Sole developer of Criminal Laws by TGPA, the academy's official legal app for officers (1K+ downloads, 5.0\u2605 from 84 reviews), with offline search under 50 ms (SQLite FTS) and old-vs-new law comparison."
+   ]
+  },
+  {
+   "role": "Intern",
+   "company": "EY GDS \u00d7 AICTE",
+   "period": "Nov 2023 \u2013 Apr 2025",
+   "highlights": [
+    "MERN modules with REST APIs and JWT auth",
+    "Acmegrade: Java Android apps with SQLite"
+   ]
+  }
+ ],
+ "projects": [
+  {
+   "name": "LeafLens: On-Device Plant Disease Detection",
+   "description": "Trained a disease classifier in PyTorch, exported it to ONNX and shipped it inside an iOS and Android app that works fully offline. The lab-trained model fell to 27% on real-world photos; retraining on mixed data lifted it to 69% top-1 (90% top-3) on held-out photos.",
+   "highlights": [
+    "Technologies: PyTorch, MobileNetV3, ONNX Runtime, React, Capacitor (iOS & Android)"
+   ]
+  },
+  {
+   "name": "Plant Health RAG: Cited Q&A with Honest Refusals",
+   "description": "Answers questions over 141 Wikipedia articles on crop diseases with numbered citations, fully local, and refuses when the articles lack the answer. Evaluated on a 153-question test set: the right passage ranked in the top 5 for 94% of questions, 92% answer accuracy, and only 1 of 29 unanswerable questions answered.",
+   "highlights": [
+    "Technologies: Python, Embeddings, Chroma, Ollama, unittest, GitHub Actions"
+   ]
+  },
+  {
+   "name": "Chhupan Chhupai: LLM Agents Playing Hide and Seek",
+   "description": "Two local LLM agents choose via structured JSON, remember past rounds and speak their thoughts; the game's rules decide who sees whom. Evaluated over 1,300 headless rounds with 95% confidence intervals: the 8B hider was found in 72% of rounds vs 42% for a random hider; the 14B hider in 20% vs 80% for the 8B.",
+   "highlights": [
+    "Technologies: JavaScript, HTML Canvas, Ollama (qwen3 8B & 14B), Python, GitHub Actions"
+   ]
+  }
+ ],
+ "education": [
+  "Sphoorthy Engineering College, Hyderabad 2021 \u2013 2025",
+  "B.Tech, Computer Science & Engineering (AI & ML)"
+ ]
+}

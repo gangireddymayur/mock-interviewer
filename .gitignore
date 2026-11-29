@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+# your own data: resume, interviews, voice cache, the built index
+data/*
+!data/question_bank.json
+evals/last_run.json

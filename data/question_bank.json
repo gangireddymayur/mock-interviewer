@@ -1,0 +1,86 @@
+[
+  {"topic": "Python", "level": "easy", "question": "What is the difference between a list and a tuple in Python, and when would you choose each?"},
+  {"topic": "Python", "level": "standard", "question": "How do you structure a Python project so it stays testable as it grows?"},
+  {"topic": "Python", "level": "standard", "question": "When would you use asyncio instead of threads or processes in Python?"},
+  {"topic": "Python", "level": "hard", "question": "A Python service slowly uses more memory over days; how would you find the leak?"},
+
+  {"topic": "APIs and FastAPI", "level": "easy", "question": "What makes a REST API easy for other developers to use?"},
+  {"topic": "APIs and FastAPI", "level": "standard", "question": "How do you validate input and return clear errors in a FastAPI service?"},
+  {"topic": "APIs and FastAPI", "level": "standard", "question": "How would you design an API endpoint that starts a slow job and lets the client check its progress?"},
+  {"topic": "APIs and FastAPI", "level": "hard", "question": "How would you make a public API safe against retries, duplicate requests and abuse?"},
+
+  {"topic": "SQL and databases", "level": "easy", "question": "What is an index in a database, and what does it cost you?"},
+  {"topic": "SQL and databases", "level": "standard", "question": "A query that was fast last month is slow now; how do you investigate it?"},
+  {"topic": "SQL and databases", "level": "standard", "question": "When would you choose PostgreSQL over a document database, and when the other way round?"},
+  {"topic": "SQL and databases", "level": "hard", "question": "How would you change a large production table's schema without downtime?"},
+
+  {"topic": "System design", "level": "easy", "question": "How would you design a simple URL shortener?"},
+  {"topic": "System design", "level": "standard", "question": "How would you design a notification service that sends push, email and SMS?"},
+  {"topic": "System design", "level": "standard", "question": "Where would you add caching in a read-heavy web app, and how would you keep it correct?"},
+  {"topic": "System design", "level": "hard", "question": "How would you design a system that ingests millions of events a day and lets analysts query them within minutes?"},
+
+  {"topic": "LLM applications", "level": "easy", "question": "What is a prompt, and how do you make an LLM's output more consistent?"},
+  {"topic": "LLM applications", "level": "standard", "question": "How do you get reliable structured output, like JSON, from an LLM?"},
+  {"topic": "LLM applications", "level": "standard", "question": "How would you reduce the cost and latency of an LLM feature in production?"},
+  {"topic": "LLM applications", "level": "hard", "question": "How would you protect an LLM application that reads user documents from prompt injection?"},
+
+  {"topic": "Retrieval-augmented generation", "level": "easy", "question": "What is RAG, and why use it instead of only asking the model?"},
+  {"topic": "Retrieval-augmented generation", "level": "standard", "question": "How do you choose a chunking strategy for a RAG system?"},
+  {"topic": "Retrieval-augmented generation", "level": "standard", "question": "When would you combine keyword search with vector search?"},
+  {"topic": "Retrieval-augmented generation", "level": "hard", "question": "How do you tell retrieval failures apart from generation failures when a RAG answer is wrong?"},
+
+  {"topic": "AI agents and orchestration", "level": "easy", "question": "What is the difference between an LLM agent and a fixed workflow?"},
+  {"topic": "AI agents and orchestration", "level": "standard", "question": "How would you design tool calling so an agent can't take unsafe actions?"},
+  {"topic": "AI agents and orchestration", "level": "standard", "question": "Why would you model an agent as a state machine or graph, for example with LangGraph?"},
+  {"topic": "AI agents and orchestration", "level": "hard", "question": "How would you stop an agent's retry loop from running forever while still recovering from temporary errors?"},
+
+  {"topic": "LLM evaluation", "level": "easy", "question": "How would you know whether a change to your prompt made the answers better?"},
+  {"topic": "LLM evaluation", "level": "standard", "question": "How do you build a test set for an LLM feature, and what goes in it?"},
+  {"topic": "LLM evaluation", "level": "standard", "question": "What are the risks of using an LLM as the judge in your evaluations?"},
+  {"topic": "LLM evaluation", "level": "hard", "question": "Two versions differ by three points on your benchmark; how do you decide whether the difference is real?"},
+
+  {"topic": "Machine learning fundamentals", "level": "easy", "question": "What is overfitting, and how do you notice it?"},
+  {"topic": "Machine learning fundamentals", "level": "standard", "question": "Your model is 99% accurate in testing but poor in production; what could have happened?"},
+  {"topic": "Machine learning fundamentals", "level": "standard", "question": "When would a gradient-boosted tree beat a neural network?"},
+  {"topic": "Machine learning fundamentals", "level": "hard", "question": "How would you handle a classification problem where the important class is only one percent of the data?"},
+
+  {"topic": "Deployment and MLOps", "level": "easy", "question": "Why do teams put applications in Docker containers?"},
+  {"topic": "Deployment and MLOps", "level": "standard", "question": "How would you roll out a new model version safely to real users?"},
+  {"topic": "Deployment and MLOps", "level": "standard", "question": "What would you monitor for a model running in production?"},
+  {"topic": "Deployment and MLOps", "level": "hard", "question": "Offline metrics improved but production results got worse after a release; how do you investigate?"},
+
+  {"topic": "Cloud and AWS", "level": "easy", "question": "What would you use to store files in AWS, and how would you keep them private?"},
+  {"topic": "Cloud and AWS", "level": "standard", "question": "How would you deploy a containerised Python API on AWS, and why that service?"},
+  {"topic": "Cloud and AWS", "level": "standard", "question": "How do you keep secrets like API keys out of your code in the cloud?"},
+  {"topic": "Cloud and AWS", "level": "hard", "question": "How would you keep an AI service available if one region or one model provider goes down?"},
+
+  {"topic": "Data pipelines", "level": "easy", "question": "What checks would you run to confirm a data file arrived complete and correct?"},
+  {"topic": "Data pipelines", "level": "standard", "question": "How would you design a pipeline that re-processes only the data that changed?"},
+  {"topic": "Data pipelines", "level": "standard", "question": "A customer's CSV import fails halfway; how do you debug it and what do you tell them?"},
+  {"topic": "Data pipelines", "level": "hard", "question": "How would you make a data pipeline safe to re-run after a failure without creating duplicates?"},
+
+  {"topic": "Mobile development", "level": "easy", "question": "What happens when a mobile app goes to the background, and what must you save?"},
+  {"topic": "Mobile development", "level": "standard", "question": "How do you release a mobile app update safely to thousands of users?"},
+  {"topic": "Mobile development", "level": "standard", "question": "How would you keep an app's screen in sync with a device whose state changes on the server?"},
+  {"topic": "Mobile development", "level": "hard", "question": "Crash reports show a crash on only a few phone models; how do you find and fix it?"},
+
+  {"topic": "Frontend and React", "level": "easy", "question": "What is state in React, and when should it live in a parent component?"},
+  {"topic": "Frontend and React", "level": "standard", "question": "How do you make a React page that loads data feel fast?"},
+  {"topic": "Frontend and React", "level": "hard", "question": "How would you find and fix a React screen that re-renders too often?"},
+
+  {"topic": "Debugging and incidents", "level": "easy", "question": "Tell me about a bug that took you a long time to find. How did you finally find it?"},
+  {"topic": "Debugging and incidents", "level": "standard", "question": "Production is down and users are complaining; what are your first five steps?"},
+  {"topic": "Debugging and incidents", "level": "hard", "question": "How do you run a post-incident review so the same failure doesn't happen again?"},
+
+  {"topic": "Security and privacy", "level": "easy", "question": "How do you store user passwords safely?"},
+  {"topic": "Security and privacy", "level": "standard", "question": "How would you keep customer personal data out of an LLM while still answering questions about it?"},
+  {"topic": "Security and privacy", "level": "hard", "question": "How would you make sure an internal assistant never shows a user documents they are not allowed to see?"},
+
+  {"topic": "Working with customers", "level": "easy", "question": "How do you explain a technical delay to a non-technical customer?"},
+  {"topic": "Working with customers", "level": "standard", "question": "A client gives you a vague request; how do you turn it into a clear plan?"},
+  {"topic": "Working with customers", "level": "hard", "question": "A customer wants to ship faster than your team thinks is safe; how do you handle it?"},
+
+  {"topic": "Teamwork and ownership", "level": "easy", "question": "Tell me about a project you're proud of and your exact part in it."},
+  {"topic": "Teamwork and ownership", "level": "standard", "question": "Tell me about a time you disagreed with a teammate on a technical decision. What happened?"},
+  {"topic": "Teamwork and ownership", "level": "hard", "question": "Tell me about a decision you made that turned out wrong. What did you change afterwards?"}
+]

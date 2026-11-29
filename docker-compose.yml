@@ -1,0 +1,30 @@
+# Run everything with:  docker compose up --build
+# then pull the models once:
+#   docker compose exec ollama ollama pull qwen3:8b
+#   docker compose exec ollama ollama pull nomic-embed-text
+# and open http://localhost:8000
+#
+# In Docker there is no Mac `say` voice, so the browser's own voice speaks the questions.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+
+  app:
+    build: .
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: qwen3:8b
+    ports:
+      - "8000:8000"
+    volumes:
+      - appdata:/app/data
+
+volumes:
+  ollama:
+  appdata:

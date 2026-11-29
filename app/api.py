@@ -1,70 +1,330 @@
-"""HTTP API for the interviewer.
+"""HTTP API and web server.
 
-    POST /interviews                 start: send the job description and resume, get the first question
-    POST /interviews/{id}/answer     send an answer, get the next question (or "done")
-    GET  /interviews/{id}            the transcript so far
+    GET  /                                  the web app (web/)
+    GET  /api/health                        model, voice and speech-to-text status
+    GET  /api/modes                         Easy / Standard / Hard settings
+    POST /api/resume                        upload a PDF or text resume -> structured profile (saved)
+    GET  /api/resume/latest                 the last saved profile
+    PUT  /api/resume/latest                 save an edited profile
+    POST /api/job                           job description text -> structured job
+    POST /api/interviews                    start: profile + job + mode -> first question
+    POST /api/interviews/{id}/answer        an answer -> the next question, or done
+    POST /api/interviews/{id}/end           end early and score what was answered
+    GET  /api/interviews                    history
+    GET  /api/interviews/{id}               one interview: transcript, scores, report
+    DELETE /api/interviews/{id}
+    POST /api/stt                           audio -> text (local Whisper)
+    GET  /api/tts?text=...                  text -> speech (Mac voice), WAV
 
-Run:  .venv/bin/uvicorn app.api:app --reload
+Run:  .venv/bin/uvicorn app.api:app --port 8000
 """
+import sqlite3
+import threading
 import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from . import db, voice
+from .extract import clean, job_text, parse_job, parse_resume, pdf_to_text, profile_text
 from .graph import build_graph
+from .llm import MODEL, OLLAMA_URL
+from .modes import MODES, get_mode, public_modes
+from .questions import warm_up as warm_questions
+from .scoring import score_interview
 
-app = FastAPI(title="Mock Interviewer")
-graph = build_graph()
+ROOT = Path(__file__).resolve().parents[1]
+(ROOT / "data").mkdir(exist_ok=True)
+graph = build_graph(SqliteSaver(sqlite3.connect(ROOT / "data" / "checkpoints.db", check_same_thread=False)))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db.init()
+    voice.warm_up()  # load Whisper in the background so the first answer isn't slow
+    threading.Thread(target=warm_questions, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Mock Interviewer", lifespan=lifespan)
+
+
+# ---------- inputs ----------
+
+
+class JobRequest(BaseModel):
+    text: str = Field(min_length=40)
 
 
 class StartRequest(BaseModel):
-    job: str = Field(min_length=20)
-    resume: str = Field(min_length=20)
+    profile: dict
+    job: dict
+    mode: str = "standard"
 
 
 class AnswerRequest(BaseModel):
-    answer: str
+    answer: str = ""
 
 
-def _config(interview_id: str) -> dict:
-    return {"configurable": {"thread_id": interview_id}}
+def _config(iid: str) -> dict:
+    return {"configurable": {"thread_id": iid}}
 
 
-def _exists(interview_id: str) -> bool:
-    return bool(graph.get_state(_config(interview_id)).values)
+# ---------- status ----------
 
 
-def _reply(interview_id: str, result: dict) -> dict:
-    """Turn the graph's result into the API response: the next question, or the end."""
+@app.get("/api/health")
+def health() -> dict:
+    try:
+        tags = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=2).json()
+        models = [m["name"] for m in tags.get("models", [])]
+        ollama = True
+    except Exception:
+        models, ollama = [], False
+    return {
+        "ollama": ollama,
+        "model": MODEL,
+        "model_ready": any(m.startswith(MODEL) for m in models),
+        "server_voice": voice.tts_available(),
+        "voice_name": voice.VOICE,
+        "speech_to_text": voice.WHISPER_SIZE,
+    }
+
+
+@app.get("/api/modes")
+def modes() -> dict:
+    return public_modes()
+
+
+# ---------- resume and job ----------
+
+
+@app.post("/api/resume")
+async def upload_resume(file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    if len(data) > 5_000_000:
+        raise HTTPException(413, "That file is over 5 MB.")
+    name = (file.filename or "").lower()
+    try:
+        text = pdf_to_text(data) if name.endswith(".pdf") or data[:4] == b"%PDF" else clean(data.decode("utf-8", "ignore"))
+    except Exception:
+        raise HTTPException(400, "Couldn't read that file. Try a PDF or a .txt resume.")
+    if len(text) < 200:
+        raise HTTPException(400, "Couldn't find enough text in that file. If it's a scanned PDF, upload a text version.")
+    profile = parse_resume(text).model_dump()
+    db.save_profile(profile)
+    return {"profile": profile, "chars": len(text)}
+
+
+@app.get("/api/resume/latest")
+def latest_resume() -> dict:
+    p = db.latest_profile()
+    if not p:
+        raise HTTPException(404, "No saved resume yet")
+    return {"profile": p, "updated_at": db.latest_profile_time()}
+
+
+@app.get("/api/stats")
+def stats() -> dict:
+    """Numbers for the dashboard, from all scored interviews."""
+    done = db.finished()
+    crit = {c: [] for c in ("relevance", "depth", "specificity", "clarity")}
+    by_topic: dict[str, list[float]] = {}
+    for d in done:
+        scores = d["result"].get("scores", [])
+        row = db.get(d["id"]) or {}
+        for turn, s in zip(row.get("turns") or [], scores):
+            for c in crit:
+                crit[c].append(s[c])
+            if turn.get("topic") != "Introduction":
+                by_topic.setdefault(turn["topic"], []).append(sum(s[c] for c in crit) / 4)
+    avg = lambda v: round(sum(v) / len(v), 2) if v else None  # noqa: E731
+    topics = sorted(((t, avg(v)) for t, v in by_topic.items()), key=lambda x: x[1])
+    latest = done[-1] if done else None
+    return {
+        "interviews": len(db.list_all()),
+        "scored": len(done),
+        "average": round(sum(d["score"] for d in done) / len(done)) if done else None,
+        "best": max((d["score"] for d in done), default=None),
+        "answers": len(crit["relevance"]),
+        "trend": [{"id": d["id"], "date": d["created_at"], "score": d["score"], "mode": d["mode"], "title": d["job_title"]} for d in done[-12:]],
+        "criteria": {c: avg(v) for c, v in crit.items()},
+        "by_mode": {m: sum(1 for d in done if d["mode"] == m) for m in MODES},
+        # weakest from the bottom half, strongest from the top half, so a topic never shows in both lists
+        "weakest_topics": topics[: min(4, (len(topics) + 1) // 2)],
+        "strongest_topics": topics[(len(topics) + 1) // 2 :][::-1][:4],
+        "latest_focus": (latest or {}).get("result", {}).get("report", {}).get("focus_areas", []),
+    }
+
+
+@app.put("/api/resume/latest")
+def save_resume(body: dict) -> dict:
+    db.save_profile(body.get("profile", body))
+    return {"ok": True}
+
+
+@app.post("/api/job")
+def understand_job(req: JobRequest) -> dict:
+    return {"job": parse_job(clean(req.text)).model_dump()}
+
+
+# ---------- interviews ----------
+
+
+def _next_or_done(iid: str, result: dict) -> dict:
     pending = result.get("__interrupt__")
     if pending:
-        q = pending[0].value
-        return {"id": interview_id, "done": False, **q}
-    return {"id": interview_id, "done": True, "topics": result.get("topics", []), "turns": result.get("turns", [])}
+        return {"id": iid, "done": False, **pending[0].value}
+    _finish(iid)
+    return {"id": iid, "done": True}
 
 
-@app.post("/interviews")
+def _finish(iid: str) -> None:
+    """Save the transcript and score it in the background."""
+    state = graph.get_state(_config(iid)).values
+    turns = [t for t in state.get("turns", []) if t.get("answer")]
+    db.update(iid, status="scoring", turns_json=turns)
+    row = db.get(iid)
+    job, prof = job_text(row["job"]), profile_text(row["profile"] or {})
+
+    def progress(done: int, total: int) -> None:
+        db.update(iid, result_json={"progress": done, "total": total})
+
+    def work():
+        try:
+            result = score_interview(turns, job, state.get("mode", "standard"), progress, prof)
+            db.update(iid, status="done", result_json=result, score=result["score"])
+        except Exception as e:  # keep the transcript even if scoring fails
+            db.update(iid, status="failed", result_json={"error": str(e)})
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.post("/api/interviews")
 def start(req: StartRequest) -> dict:
-    interview_id = uuid.uuid4().hex[:12]
-    result = graph.invoke({"job": req.job, "resume": req.resume}, _config(interview_id))
-    return _reply(interview_id, result)
+    if req.mode not in MODES:
+        raise HTTPException(400, "Unknown mode")
+    iid = uuid.uuid4().hex[:12]
+    db.create_interview(iid, req.mode, req.profile, req.job)
+    result = graph.invoke(
+        {
+            "job_text": job_text(req.job),
+            "profile_text": profile_text(req.profile),
+            "candidate_name": (req.profile.get("name") or "").split(" ")[0],
+            "mode": req.mode,
+        },
+        _config(iid),
+    )
+    mode = get_mode(req.mode)
+    out = _next_or_done(iid, result)
+    out["settings"] = {"answer_seconds": mode["answer_seconds"], "label": mode["label"], "topics": mode["topics"]}
+    return out
 
 
-@app.post("/interviews/{interview_id}/answer")
-def answer(interview_id: str, req: AnswerRequest) -> dict:
-    if not _exists(interview_id):
+@app.post("/api/interviews/{iid}/answer")
+def answer(iid: str, req: AnswerRequest) -> dict:
+    row = db.get(iid)
+    if not row:
         raise HTTPException(404, "No interview with that id")
-    snapshot = graph.get_state(_config(interview_id))
-    if not snapshot.next:
+    if row["status"] != "in_progress":
         raise HTTPException(409, "This interview has already finished")
-    result = graph.invoke(Command(resume=req.answer), _config(interview_id))
-    return _reply(interview_id, result)
+    result = graph.invoke(Command(resume=req.answer), _config(iid))
+    db.update(iid, turns_json=graph.get_state(_config(iid)).values.get("turns", []))  # history stays current
+    return _next_or_done(iid, result)
 
 
-@app.get("/interviews/{interview_id}")
-def transcript(interview_id: str) -> dict:
-    if not _exists(interview_id):
+@app.post("/api/interviews/{iid}/end")
+def end_early(iid: str) -> dict:
+    row = db.get(iid)
+    if not row:
         raise HTTPException(404, "No interview with that id")
-    s = graph.get_state(_config(interview_id)).values
-    return {"id": interview_id, "done": s.get("done", False), "topics": s.get("topics", []), "turns": s.get("turns", [])}
+    if row["status"] == "in_progress":
+        _finish(iid)
+    return {"id": iid, "done": True}
+
+
+@app.get("/api/interviews/{iid}/current")
+def current_question(iid: str) -> dict:
+    """The question waiting for an answer, so the interview room can resume after a page refresh."""
+    row = db.get(iid)
+    if not row:
+        raise HTTPException(404, "No interview with that id")
+    if row["status"] != "in_progress":
+        return {"id": iid, "done": True}
+    snapshot = graph.get_state(_config(iid))
+    pending = [i.value for task in snapshot.tasks for i in task.interrupts]
+    if not pending:
+        return {"id": iid, "done": True}
+    mode = get_mode(row["mode"])
+    return {
+        "id": iid,
+        "done": False,
+        **pending[0],
+        "settings": {"answer_seconds": mode["answer_seconds"], "label": mode["label"], "topics": mode["topics"]},
+        "job_title": row["job_title"],
+    }
+
+
+@app.post("/api/interviews/{iid}/rescore")
+def rescore(iid: str) -> dict:
+    """Score a finished interview again (for example after the scoring rules improved)."""
+    row = db.get(iid)
+    if not row:
+        raise HTTPException(404, "No interview with that id")
+    if row["status"] in ("in_progress", "scoring"):
+        raise HTTPException(409, "This interview isn't finished yet")
+    _finish(iid)
+    return {"id": iid, "status": "scoring"}
+
+
+@app.get("/api/interviews")
+def history() -> list[dict]:
+    return db.list_all()
+
+
+@app.get("/api/interviews/{iid}")
+def interview(iid: str) -> dict:
+    row = db.get(iid)
+    if not row:
+        raise HTTPException(404, "No interview with that id")
+    return row
+
+
+@app.delete("/api/interviews/{iid}")
+def remove(iid: str) -> dict:
+    db.delete(iid)
+    return {"ok": True}
+
+
+# ---------- voice ----------
+
+
+@app.post("/api/stt")
+async def speech_to_text(file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    if not data:
+        return {"text": ""}
+    suffix = Path(file.filename or "a.webm").suffix or ".webm"
+    return {"text": voice.transcribe(data, suffix)}
+
+
+@app.get("/api/tts")
+def text_to_speech(text: str):
+    if not text.strip() or len(text) > 1000:
+        raise HTTPException(400, "Text must be 1 to 1000 characters")
+    path = voice.speak_to_file(text)
+    if not path:
+        raise HTTPException(501, "No server voice on this system; the browser voice will be used")
+    return FileResponse(path, media_type="audio/wav")
+
+
+# ---------- web app ----------
+
+app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
