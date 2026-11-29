@@ -1,0 +1,14 @@
+Software engineer (mobile, backend, ML). Machine Learning & Full-Stack Engineer since Jan 2026.
+
+- Built an LLM data assistant: customer IDs are tokenized server-side before the LLM sees them, and a
+  read-only SQL gateway on the Model Context Protocol (MCP) lets staff query live billing data in plain English.
+- Engineer on a utility app with 500K+ downloads; owns the App Store and Play Store releases.
+- Led energy disaggregation on 5-second smart-meter data: XGBoost beat CNNs and Transformers (96% F1 on geysers).
+
+Projects:
+- On-device plant disease detection: PyTorch, ONNX, iOS and Android; real-world accuracy 27% -> 69% top-1.
+- Plant Health RAG: cited answers over 141 articles; on 153 test questions, right passage in the top 5 for 94%,
+  92% answer accuracy, 1 of 29 unanswerable questions answered.
+- Two LLM agents playing hide and seek, measured over 1,300 rounds with 95% confidence intervals.
+
+Skills: Python, FastAPI, Docker, SQL, TypeScript/React, Android, Ollama, RAG, LLM evaluation.
