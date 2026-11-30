@@ -3,6 +3,7 @@
 // New interview: resume (saved or new) -> job description -> setup -> interview room -> report.
 
 const $ = (s, el = document) => el.querySelector(s);
+const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';  // the logo: a small voice waveform
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const app = $("#app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -10,7 +11,7 @@ const store = {  // per-tab state for the interview being set up
   get(k, d = null) { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true, voice_id: "" };
+const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true, voice_id: "", auto_send: true };
 const prefsStore = {  // settings remembered on this computer
   get() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("prefs") || "{}"), voice: true, speak: true }; } catch { return { ...DEFAULT_PREFS }; } },
   set(p) { try { localStorage.setItem("prefs", JSON.stringify(p)); } catch {} },
@@ -120,11 +121,11 @@ function trendChart(points) {
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.score).toFixed(1)}`).join(" ");
   const area = `${line} L${x(points.length - 1)},${y(0)} L${x(0)},${y(0)} Z`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Interview scores over time">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6366f1" stop-opacity=".25"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/></linearGradient></defs>
+    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14b8a6" stop-opacity=".25"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>
     ${[0, 25, 50, 75, 100].map((v) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("")}
     <path class="area" d="${area}" fill="url(#g)"/>
-    <path class="line" pathLength="1" d="${line}" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${points.map((p, i) => `<g><circle class="dot" style="--i:${(i / (points.length - 1)).toFixed(3)}" cx="${x(i)}" cy="${y(p.score)}" r="5" fill="#fff" stroke="#4f46e5" stroke-width="2.5"><title>${esc(p.title || "Interview")} · ${p.score}/100</title></circle>
+    <path class="line" pathLength="1" d="${line}" fill="none" stroke="#0d9488" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${points.map((p, i) => `<g><circle class="dot" style="--i:${(i / (points.length - 1)).toFixed(3)}" cx="${x(i)}" cy="${y(p.score)}" r="5" fill="#fff" stroke="#0d9488" stroke-width="2.5"><title>${esc(p.title || "Interview")} · ${p.score}/100</title></circle>
       <text class="axis" x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(fmtDay(p.date))}</text></g>`).join("")}
   </svg>`;
 }
@@ -603,6 +604,7 @@ async function settingsView() {
           <h3>Interviewer voice and camera</h3>
           <div id="voice-picker" style="margin:10px 0 4px"></div>
           <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Send answers automatically</b><div class="faint">When you stop talking for about 3 seconds, your answer is sent, like a real conversation. Turn it off to always press Done.</div></div><label class="switch"><input type="checkbox" id="opt-auto_send" ${prefs.auto_send ? "checked" : ""}><span></span></label></div>
         </div>
         <div class="card">
           <h3>System</h3>
@@ -643,7 +645,7 @@ async function settingsView() {
       const card = e.target.closest("[data-preset]");
       if (card && !editing) { prefs.preset = card.dataset.preset; prefsStore.set(prefs); toast("Default preset saved"); draw(); }
     };
-    ["camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
+    ["camera", "auto_send"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
     drawVoicePicker(prefs);
   };
   draw();
@@ -703,6 +705,7 @@ async function setupView() {
         <div class="card">
           <h3>Camera</h3>
           <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
+          <div class="toggle"><div><b>Send answers automatically</b><div class="faint">When you stop talking for about 3 seconds, your answer is sent, like a real conversation. Turn it off to always press Done.</div></div><label class="switch"><input type="checkbox" id="opt-auto_send" ${prefs.auto_send ? "checked" : ""}><span></span></label></div>
         </div>
         <div class="card">
           <h3>System check</h3>
@@ -733,7 +736,7 @@ async function setupView() {
       const card = e.target.closest("[data-preset]");
       if (card) { selected = card.dataset.preset; prefs.preset = selected; prefsStore.set(prefs); if (custom) custom = { ...presetByKey(meta, selected) }; draw(); }
     };
-    ["camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
+    ["camera", "auto_send"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
     $("#start").onclick = async () => {
       if (!health.ollama || !health.model_ready) return toast("Start Ollama and download the model first.");
       const chosen = read ? { ...read(), label: `${presetByKey(meta, selected).label} (customised)` } : presetByKey(meta, selected);
@@ -763,15 +766,18 @@ async function roomView(id) {
   const { prefs, settings } = ctx;
   let voiceMode = prefs.voice;
   document.body.classList.add("in-room");
+  // the interviewer's waveform: louder in the middle, quieter at the edges
+  const NB = 31;
+  const WAVE = Array.from({ length: NB }, (_, k) => `<i style="--i:${k}; --e:${(0.3 + 0.7 * Math.sin(Math.PI * (k + 0.5) / NB) ** 1.5).toFixed(3)}"></i>`).join("");
 
   app.innerHTML = `
     <div class="room">
       <div class="room-top">
-        <div class="brand"><span class="brand-mark">AI</span><span>Mock Interviewer</span></div>
+        <div class="brand"><span class="brand-mark">${MARK}</span><span>Mock Interviewer</span></div>
         <div class="right">${modeBadge(settings.difficulty, settings.label)}<span class="clock">⏱ <span id="clock">0:00</span></span><button class="btn btn-sm" id="end">End interview</button></div>
       </div>
       <div class="room-main">
-        <div class="orb-wrap"><div class="orb idle" id="orb"><div class="ring" id="ring"></div><div class="ring2"></div><div class="core">AI</div></div></div>
+        <div class="voice idle" id="orb"><div class="wave" id="wave">${WAVE}</div><div class="voice-label" id="vlabel"></div></div>
         <div class="panel">
           <div class="ack" id="ack" hidden></div>
           <div class="tipbox" id="tipbox" hidden></div>
@@ -788,7 +794,7 @@ async function roomView(id) {
 
   // --- media: camera preview, microphone level, recording
   let stream = null, audioCtx = null, analyser = null, rafId = 0, recorder = null, chunks = [], audioEl = null;
-  let lastActivity = Date.now(), nudges = 0, aiSpeaking = false;  // for "are you stuck?" nudges
+  let lastActivity = Date.now(), nudges = 0, aiSpeaking = false, spokenMs = 0;  // spokenMs: speech heard in this answer  // for "are you stuck?" nudges
   const started = Date.now();
   const clockIv = setInterval(() => ($("#clock").textContent = mmss((Date.now() - started) / 1000)), 1000);
   let answerIv = 0;
@@ -806,9 +812,12 @@ async function roomView(id) {
           analyser.getByteTimeDomainData(data);
           let peak = 0; for (const x of data) peak = Math.max(peak, Math.abs(x - 128));
           const lvl = Math.min(1, peak / 60);
-          if (lvl > 0.15 && !aiSpeaking) lastActivity = Date.now();
+          if (lvl > 0.15 && !aiSpeaking) { lastActivity = Date.now(); spokenMs += 16; }
           $("#lvl") && ($("#lvl").style.width = `${lvl * 100}%`);
-          if ($("#orb")?.classList.contains("listening")) $("#ring").style.transform = `scale(${1 + lvl * 0.22})`;
+          if ($("#orb")?.classList.contains("listening")) {  // the waveform follows your voice
+            const now = performance.now();
+            $$("#wave i").forEach((b, k) => { const e = +b.style.getPropertyValue("--e"); b.style.transform = `scaleY(${(0.07 + lvl * e * (0.55 + 0.45 * Math.sin(now / 95 + k * 0.8))).toFixed(3)})`; });
+          }
           rafId = requestAnimationFrame(loop);
         };
         loop();
@@ -820,12 +829,18 @@ async function roomView(id) {
     }
   }
 
-  const setOrb = (state) => { const o = $("#orb"); if (o) { o.className = `orb ${state}`; if (state !== "listening") $("#ring").style.transform = ""; } };
+  const LABELS = { speaking: "Interviewer speaking", listening: "Listening", thinking: "Thinking", idle: "" };
+  const setOrb = (state) => {
+    const o = $("#orb"); if (!o) return;
+    o.className = `voice ${state}`;
+    $("#vlabel").textContent = LABELS[state] || "";
+    if (state !== "listening") $$("#wave i").forEach((b) => (b.style.transform = ""));
+  };
 
   async function speak(text) {
     if (!prefs.speak) return;
     aiSpeaking = true;
-    const prev = $("#orb")?.className.replace("orb ", "") || "idle";
+    const prev = $("#orb")?.className.replace("voice ", "") || "idle";
     setOrb("speaking");
     try {
       await new Promise((resolve, reject) => {
@@ -924,7 +939,7 @@ async function roomView(id) {
       $("#use-voice") && ($("#use-voice").onclick = (e) => { e.preventDefault(); clearInterval(answerIv); startAnswer(false); });
     } else {
       $("#controls").innerHTML = `
-        <div class="status"><span class="rec"></span> Listening… speak your answer</div>
+        <div class="status" id="lstatus"><span class="rec"></span> <span id="ltext">${prefs.auto_send ? "Listening… speak your answer. It's sent when you pause." : "Listening… speak your answer"}</span></div>
         <div class="timer-bar" id="tbar"><div style="width:100%"></div></div>
         <button class="btn btn-primary" style="width:100%" id="done">Done answering, continue</button>
         <div class="row-between" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="type">Type instead</button><span class="faint"><span id="tleft">${mmss(left)}</span> left</span>${tools}</div>
@@ -941,7 +956,7 @@ async function roomView(id) {
     $("#skip").onclick = async () => { await stopRecorder(); clearInterval(answerIv); submit(""); };
     $("#hint") && ($("#hint").onclick = () => giveHint());
     $("#repeat").onclick = () => sayDuringAnswer(isCode ? "The full task is on your screen. " + (q.question.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [q.question]).slice(0, 2).join(" ") : q.question);
-    lastActivity = Date.now(); nudges = 0; hintsUsed = 0;
+    lastActivity = Date.now(); nudges = 0; hintsUsed = 0; spokenMs = 0;
     clearInterval(answerIv);
     answerIv = setInterval(() => {
       left -= 1;
@@ -952,6 +967,12 @@ async function roomView(id) {
       if (left <= 0) { clearInterval(answerIv); toast("Time's up for this answer."); finish(); return; }
       // long silence (voice) or no typing: check in, like a person would
       const quiet = (Date.now() - lastActivity) / 1000;
+      // automatic send: they spoke, then paused for about 3 seconds (talking again cancels it)
+      if (prefs.auto_send && listening && !isCode && !aiSpeaking && spokenMs > 800) {
+        const lt = $("#ltext");
+        if (quiet >= 3) { clearInterval(answerIv); finish(); return; }
+        if (lt) lt.textContent = quiet >= 1.5 ? "Pause heard: sending your answer… (keep talking to continue)" : "Listening…";
+      }
       const first = isCode ? 45 : 15, second = isCode ? 60 : 25;  // coding needs thinking time
       if (!aiSpeaking && nudges === 0 && quiet >= first) { nudges = 1; sayDuringAnswer(isCode ? "Take your time. Would you like me to repeat the task?" : "Take your time. Would you like me to repeat the question?"); }
       else if (!aiSpeaking && nudges === 1 && quiet >= second && settings.hints) { nudges = 2; giveHint(); }
@@ -1121,7 +1142,7 @@ async function reportView(id) {
       <div class="row"><button class="btn" id="again">Practise again</button><a class="btn btn-primary" href="#/new/resume">New interview</a></div></div>
     ${row.status === "failed" ? `<div class="card" style="border-color:#f5c2c2"><h3>Scoring didn't finish</h3><p class="muted">${esc(res.error || "")}. Your transcript is below.</p></div>` : `
     <div class="card report-head">
-      <div class="ring-score"><svg width="132" height="132"><circle cx="66" cy="66" r="56" stroke="#eceef6" stroke-width="12" fill="none"/>
+      <div class="ring-score"><svg width="132" height="132"><circle cx="66" cy="66" r="56" stroke="#e9eeee" stroke-width="12" fill="none"/>
         <circle class="arc" style="--c:${C}" cx="66" cy="66" r="56" stroke="${color}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - score / 100)}"/></svg>
         <div class="val"><div><b>${score}</b><span>out of 100</span></div></div></div>
       <div>
