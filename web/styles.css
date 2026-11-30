@@ -137,7 +137,7 @@ input[type=text], textarea, select {
 input[type=text]:focus, textarea:focus { border-color: #5fc4b6; box-shadow: 0 0 0 3px var(--accent-soft); }
 textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
 .dropzone {
-  border: 2px dashed #cbd6d5; border-radius: var(--radius); background: var(--surface); padding: 44px 24px; text-align: center;
+  display: block; border: 2px dashed #cbd6d5; border-radius: var(--radius); background: var(--surface); padding: 44px 24px; text-align: center;
   cursor: pointer; transition: border-color 0.15s, background 0.15s;
 }
 .dropzone:hover, .dropzone.drag { border-color: var(--accent-2); background: #f6fbfa; }
