@@ -34,7 +34,7 @@ def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else "standard"
     with TestClient(app) as client:  # runs startup (database, warm-ups)
         t = time.time()
-        job = client.post("/api/job", json={"text": (ROOT / "samples/job_ai_ml_engineer.txt").read_text()}).json()["job"]
+        job = client.post("/api/job", json={"text": (ROOT / "samples/job_backend_engineer.txt").read_text()}).json()["job"]
         print(f"job understood in {time.time() - t:.1f} s: {job['title']} | company={job['company']!r} | level={job['level']}")
         profile = json.loads((ROOT / "samples/profile.json").read_text())
 

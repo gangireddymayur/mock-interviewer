@@ -1,0 +1,22 @@
+Backend Engineer (Python), Lumen Pay (fictional company, sample job description)
+
+Lumen Pay builds simple payment tools for small online shops. We're hiring a backend engineer to build
+and run the Python APIs behind our checkout and payouts products.
+
+What you'll do:
+- Design, build and own REST APIs in Python (FastAPI) on PostgreSQL.
+- Keep services reliable in production: monitoring, alerts, on-call, and fixing incidents at the root.
+- Improve slow queries and design schemas that stay fast as data grows.
+- Write tests that catch real bugs, and review your teammates' code.
+- Work with product and support to understand what merchants need.
+
+What we're looking for:
+- 2+ years building backend services in Python.
+- Solid SQL and PostgreSQL: indexes, query plans, transactions.
+- Experience debugging production issues from logs and metrics.
+- Clear written communication.
+
+Nice to have:
+- AWS and Docker.
+- Message queues (SQS, RabbitMQ or Kafka).
+- Experience with payments, idempotency and retries.

@@ -47,9 +47,23 @@ ROOT = Path(__file__).resolve().parents[1]
 graph = build_graph(SqliteSaver(sqlite3.connect(ROOT / "data" / "checkpoints.db", check_same_thread=False)))
 
 
+def _check_ollama() -> None:
+    """Say clearly at startup if the models aren't reachable, instead of failing on the first request."""
+    try:
+        names = [m["name"] for m in httpx.get(f"{OLLAMA_URL}/api/tags", timeout=3).json().get("models", [])]
+    except Exception:
+        print(f"\n  ! Ollama isn't reachable at {OLLAMA_URL}. Start it (open the Ollama app, or run `ollama serve`)."
+              "\n    See Troubleshooting in the README.\n", flush=True)
+        return
+    for need in (MODEL, "nomic-embed-text"):
+        if not any(n == need or n.startswith(need + ":") or n.startswith(need) for n in names):
+            print(f"\n  ! The model '{need}' isn't downloaded yet. Run:  ollama pull {need}\n", flush=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init()
+    _check_ollama()
     voice.warm_up()  # load Whisper in the background so the first answer isn't slow
     voice.warm_up_voice()
     threading.Thread(target=warm_questions, daemon=True).start()

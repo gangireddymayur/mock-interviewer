@@ -1,10 +1,12 @@
-# Run everything with:  docker compose up --build
-# then pull the models once:
-#   docker compose exec ollama ollama pull qwen3:8b
-#   docker compose exec ollama ollama pull nomic-embed-text
-# and open http://localhost:8000
+# Run everything in Docker:   docker compose up --build
+# The first start downloads the models (about 5 GB for qwen3:8b), then open http://localhost:8000
 #
-# In Docker there is no Mac `say` voice, so the browser's own voice speaks the questions.
+#   MODEL=qwen3:4b docker compose up --build     a smaller model for machines with less than 16 GB of memory
+#
+# NVIDIA GPU on Windows or Linux: uncomment the `deploy` block under `ollama` for much faster answers.
+# Mac: Docker can't use the Mac's GPU, so Ollama in Docker is slow. Run Ollama as the normal Mac app instead and
+# start only the app container (pull the models in the Ollama app first):
+#   OLLAMA_HOST=http://host.docker.internal:11434 docker compose up --build --no-deps app
 services:
   ollama:
     image: ollama/ollama:latest
@@ -12,18 +14,42 @@ services:
       - ollama:/root/.ollama
     ports:
       - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # downloads the models once (skips what's already there), then exits
+  models:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${MODEL:-qwen3:8b} && ollama pull nomic-embed-text"]
+    restart: "no"
 
   app:
     build: .
     depends_on:
-      - ollama
+      models:
+        condition: service_completed_successfully
     environment:
-      OLLAMA_HOST: http://ollama:11434
-      MODEL: qwen3:8b
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      MODEL: ${MODEL:-qwen3:8b}
     ports:
       - "8000:8000"
     volumes:
-      - appdata:/app/data
+      - appdata:/app/data   # your resume, interviews and settings survive restarts
 
 volumes:
   ollama:

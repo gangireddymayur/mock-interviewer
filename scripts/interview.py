@@ -36,7 +36,7 @@ def load_profile(path: str | None) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--job", default=str(ROOT / "samples" / "job_ai_ml_engineer.txt"))
+    ap.add_argument("--job", default=str(ROOT / "samples" / "job_backend_engineer.txt"))
     ap.add_argument("--resume")
     ap.add_argument("--mode", default="standard", choices=list(MODES))
     args = ap.parse_args()
