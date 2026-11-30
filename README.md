@@ -17,7 +17,7 @@ you said, gives coding tasks in an editor, and scores every answer with a strong
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![Ollama](https://img.shields.io/badge/models-Ollama%20%C2%B7%20Qwen3-000000?logo=ollama&logoColor=white)
 
-**[▶ Watch the 54-second demo](docs/media/demo.mp4)** · [Install](#install) · [How to use it](#how-to-use-it) · [Troubleshooting](#troubleshooting) · [How it works](#how-it-works)
+**[▶ Watch the 55-second demo](docs/media/demo.mp4)** · [Install](#install) · [How to use it](#how-to-use-it) · [Troubleshooting](#troubleshooting) · [How it works](#how-it-works)
 
 </div>
 
