@@ -12,7 +12,7 @@ const store = {  // per-tab state for the interview being set up
 };
 const DEFAULT_PREFS = { preset: "standard", voice: true, speak: true, camera: true, voice_id: "" };
 const prefsStore = {  // settings remembered on this computer
-  get() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("prefs") || "{}") }; } catch { return { ...DEFAULT_PREFS }; } },
+  get() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem("prefs") || "{}"), voice: true, speak: true }; } catch { return { ...DEFAULT_PREFS }; } },
   set(p) { try { localStorage.setItem("prefs", JSON.stringify(p)); } catch {} },
 };
 let cleanup = null;
@@ -544,10 +544,8 @@ async function settingsView() {
       </div>
       <div class="grid grid-2" style="margin-top:16px">
         <div class="card">
-          <h3>Voice and camera</h3>
+          <h3>Interviewer voice and camera</h3>
           <div id="voice-picker" style="margin:10px 0 4px"></div>
-          <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
-          <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
           <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
         </div>
         <div class="card">
@@ -589,7 +587,7 @@ async function settingsView() {
       const card = e.target.closest("[data-preset]");
       if (card && !editing) { prefs.preset = card.dataset.preset; prefsStore.set(prefs); toast("Default preset saved"); draw(); }
     };
-    ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
+    ["camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); toast("Saved"); }));
     drawVoicePicker(prefs);
   };
   draw();
@@ -647,9 +645,7 @@ async function setupView() {
       </div>
       <div class="grid grid-2" style="margin-top:16px">
         <div class="card">
-          <h3>Options</h3>
-          <div class="toggle"><div><b>Answer by voice</b><div class="faint">Your microphone, transcribed on this computer with Whisper</div></div><label class="switch"><input type="checkbox" id="opt-voice" ${prefs.voice ? "checked" : ""}><span></span></label></div>
-          <div class="toggle"><div><b>Interviewer speaks</b><div class="faint">Questions are read aloud</div></div><label class="switch"><input type="checkbox" id="opt-speak" ${prefs.speak ? "checked" : ""}><span></span></label></div>
+          <h3>Camera</h3>
           <div class="toggle"><div><b>Show camera</b><div class="faint">A preview of you, like a video call. Nothing is recorded.</div></div><label class="switch"><input type="checkbox" id="opt-camera" ${prefs.camera ? "checked" : ""}><span></span></label></div>
         </div>
         <div class="card">
@@ -681,7 +677,7 @@ async function setupView() {
       const card = e.target.closest("[data-preset]");
       if (card) { selected = card.dataset.preset; prefs.preset = selected; prefsStore.set(prefs); if (custom) custom = { ...presetByKey(meta, selected) }; draw(); }
     };
-    ["voice", "speak", "camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
+    ["camera"].forEach((k) => ($(`#opt-${k}`).onchange = (e) => { prefs[k] = e.target.checked; prefsStore.set(prefs); }));
     $("#start").onclick = async () => {
       if (!health.ollama || !health.model_ready) return toast("Start Ollama and download the model first.");
       const chosen = read ? { ...read(), label: `${presetByKey(meta, selected).label} (customised)` } : presetByKey(meta, selected);

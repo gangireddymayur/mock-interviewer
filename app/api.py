@@ -382,4 +382,15 @@ def text_to_speech(text: str, voice_id: str | None = None):
 
 # ---------- web app ----------
 
+
+@app.middleware("http")
+async def no_stale_pages(request, call_next):
+    """Always revalidate the web files, so a changed app.js or styles.css shows up on a normal reload
+    (without this, the browser kept showing the previous version after an update)."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
