@@ -164,39 +164,75 @@ async function interviewsView() {
   app.innerHTML = loading("Loading your interviews…");
   let rows = [];
   try { rows = await api("/interviews"); } catch (e) { toast(e.message); }
+  const PAGE = 10;
+  let query = "", page = 1, mode = "all";
   const head = `<div class="section-head"><div><h1>Interviews</h1><p class="muted" style="margin:0">Every interview you've taken, with its report.</p></div><a class="btn btn-primary" href="#/new/resume">＋ New interview</a></div>`;
   if (!rows.length) {
     app.innerHTML = head + `<div class="card empty"><div class="art"></div><h2>No interviews yet</h2><p class="muted">Start your first one. It takes about 15 minutes.</p><a class="btn btn-primary" href="#/new/resume" style="margin-top:8px">Start an interview</a></div>`;
     return;
   }
+  const statusText = (r) => r.status === "in_progress" ? "In progress" : r.status === "scoring" ? "Scoring…" : "Not scored";
+  const matches = (r) => {
+    if (mode !== "all" && r.mode !== mode) return false;
+    if (!query) return true;
+    const hay = `${r.job_title} ${r.company} ${r.preset || ""} ${r.mode} ${fmtDate(r.created_at)}`.toLowerCase();
+    return query.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+  };
   app.innerHTML = head + `
     <div class="card" style="overflow-x:auto">
-      <table class="history">
+      <div class="row-between list-tools">
+        <div class="search"><span aria-hidden="true">⌕</span><input type="search" id="q" placeholder="Search by role, company or preset" aria-label="Search interviews"></div>
+        <div class="seg" id="mode-filter">${["all", "easy", "standard", "hard"].map((m) => `<button type="button" data-m="${m}" class="${m === "all" ? "on" : ""}">${m === "all" ? "All" : m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>
+      </div>
+      <div id="table"></div>
+    </div>`;
+  const draw = () => {
+    const list = rows.filter(matches);
+    const pages = Math.max(1, Math.ceil(list.length / PAGE));
+    page = Math.min(page, pages);
+    const shown = list.slice((page - 1) * PAGE, page * PAGE);
+    const nums = Array.from({ length: pages }, (_, i) => i + 1).filter((n) => n === 1 || n === pages || Math.abs(n - page) <= 1);
+    const pager = pages > 1 ? `<div class="pager">
+        <button class="btn btn-sm" data-page="${page - 1}" ${page === 1 ? "disabled" : ""}>‹ Previous</button>
+        ${nums.map((n, i) => `${i && n - nums[i - 1] > 1 ? `<span class="faint">…</span>` : ""}<button class="btn btn-sm ${n === page ? "btn-primary" : "btn-ghost"}" data-page="${n}">${n}</button>`).join("")}
+        <button class="btn btn-sm" data-page="${page + 1}" ${page === pages ? "disabled" : ""}>Next ›</button></div>` : "";
+    $("#table").innerHTML = !list.length
+      ? `<div class="empty" style="padding:36px 10px"><p class="muted">No interviews match “${esc(query)}”.</p></div>`
+      : `<table class="history">
         <thead><tr><th>Role</th><th>Mode</th><th>Date</th><th>Questions</th><th>Score</th><th></th></tr></thead>
-        <tbody>${rows.map((r) => `
+        <tbody>${shown.map((r) => `
           <tr class="click" data-id="${esc(r.id)}" data-status="${esc(r.status)}">
             <td><b>${esc(r.job_title || "Interview")}</b>${r.company ? `<div class="faint">${esc(r.company)}</div>` : ""}</td>
             <td>${modeBadge(r.mode, r.preset)}</td>
             <td class="muted">${fmtDate(r.created_at)}</td>
             <td class="muted">${r.questions}</td>
-            <td>${r.status === "done" ? `<span class="score-pill ${scoreClass(r.score)}">${r.score}/100</span>`
-              : `<span class="badge badge-status">${r.status === "in_progress" ? "In progress" : r.status === "scoring" ? "Scoring…" : "Not scored"}</span>`}</td>
+            <td>${r.status === "done" ? `<span class="score-pill ${scoreClass(r.score)}">${r.score}/100</span>` : `<span class="badge badge-status">${statusText(r)}</span>`}</td>
             <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-del="${esc(r.id)}" aria-label="Delete interview">Delete</button></td>
           </tr>`).join("")}
         </tbody>
       </table>
-    </div>`;
+      <div class="row-between" style="margin-top:14px"><span class="faint">Showing ${(page - 1) * PAGE + 1}–${Math.min(page * PAGE, list.length)} of ${list.length}</span>${pager}</div>`;
+  };
+  $("#q").oninput = (e) => { query = e.target.value.trim(); page = 1; draw(); };
+  $("#mode-filter").onclick = (e) => {
+    const b = e.target.closest("[data-m]"); if (!b) return;
+    mode = b.dataset.m; page = 1;
+    $$("#mode-filter button").forEach((x) => x.classList.toggle("on", x === b)); draw();
+  };
   app.onclick = async (e) => {
+    const pg = e.target.closest("[data-page]");
+    if (pg && !pg.disabled) { page = +pg.dataset.page; draw(); return; }
     const del = e.target.closest("[data-del]");
     if (del) {
       e.stopPropagation();
       if (!confirm("Delete this interview and its report?")) return;
       await api(`/interviews/${del.dataset.del}`, { method: "DELETE" });
-      return interviewsView();
+      rows = rows.filter((r) => r.id !== del.dataset.del); draw(); return;
     }
     const tr = e.target.closest("tr.click");
     if (tr) location.hash = tr.dataset.status === "in_progress" ? `#/interview/${tr.dataset.id}` : `#/report/${tr.dataset.id}`;
   };
+  draw();
 }
 
 // ---------- resume: upload, view and edit (used by the profile page and the first interview step) ----------

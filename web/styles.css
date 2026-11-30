@@ -336,3 +336,11 @@ select {
 }
 select:hover { border-color: #cfd4e3; background-color: var(--surface-2); }
 select:focus { border-color: #a5abf5; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* interviews list: search, filter, pages */
+.list-tools { margin-bottom: 14px; flex-wrap: wrap; }
+.search { position: relative; flex: 1; max-width: 420px; }
+.search span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 16px; }
+.search input { width: 100%; font: inherit; padding: 10px 12px 10px 34px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); outline: none; }
+.search input:focus { border-color: #a5abf5; box-shadow: 0 0 0 3px var(--accent-soft); }
+.pager { display: flex; align-items: center; gap: 4px; }
