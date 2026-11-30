@@ -74,12 +74,32 @@ async function render() {
     if (m) {
       $$(".side-nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
       window.scrollTo(0, 0);
-      return view(...m.slice(1));
+      const out = view(...m.slice(1));
+      Promise.resolve(out).then(enter, () => {});
+      return out;
     }
   }
   location.hash = "#/";
 }
 window.addEventListener("hashchange", render);
+
+// page entrance: cards rise in one after another, numbers count up, bars and charts draw themselves
+let enterT = 0;
+function enter() {
+  if (document.body.classList.contains("in-room") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter");
+  $$(".section-head, .steps, .banner, .card, .qa", app).forEach((el, i) => el.style.setProperty("--d", `${Math.min(i, 12) * 50}ms`));
+  $$(".metric .value, .ring-score .val b", app).forEach(countUp);
+  clearTimeout(enterT); enterT = setTimeout(() => app.classList.remove("enter"), 2600);
+}
+function countUp(el) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node; while ((node = walk.nextNode()) && !/^\s*\d+\s*$/.test(node.nodeValue));
+  if (!node) return;
+  const to = +node.nodeValue.trim(), t0 = performance.now();
+  const step = () => { const k = Math.max(0, Math.min(1, (performance.now() - t0) / 1000)); node.nodeValue = String(Math.round(to * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(step); };
+  node.nodeValue = "0"; requestAnimationFrame(step);
+}
 
 function steps(active) {
   const names = ["Resume", "Job description", "Interview setup"];
@@ -102,9 +122,9 @@ function trendChart(points) {
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Interview scores over time">
     <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6366f1" stop-opacity=".25"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/></linearGradient></defs>
     ${[0, 25, 50, 75, 100].map((v) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("")}
-    <path d="${area}" fill="url(#g)"/>
-    <path d="${line}" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${points.map((p, i) => `<g><circle cx="${x(i)}" cy="${y(p.score)}" r="5" fill="#fff" stroke="#4f46e5" stroke-width="2.5"><title>${esc(p.title || "Interview")} · ${p.score}/100</title></circle>
+    <path class="area" d="${area}" fill="url(#g)"/>
+    <path class="line" pathLength="1" d="${line}" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${points.map((p, i) => `<g><circle class="dot" style="--i:${(i / (points.length - 1)).toFixed(3)}" cx="${x(i)}" cy="${y(p.score)}" r="5" fill="#fff" stroke="#4f46e5" stroke-width="2.5"><title>${esc(p.title || "Interview")} · ${p.score}/100</title></circle>
       <text class="axis" x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(fmtDay(p.date))}</text></g>`).join("")}
   </svg>`;
 }
@@ -836,8 +856,10 @@ async function roomView(id) {
 
   function showQuestion() {
     $("#qmeta").innerHTML = `<span>Question ${q.number}</span><span>·</span><span>${q.kind === "follow_up" ? "Follow-up" : esc(q.topic)}</span>`;
-    $("#question").textContent = q.question;
-    $("#question").classList.toggle("code-task", q.answer_format === "code");
+    const qel = $("#question"), code = q.answer_format === "code";
+    qel.classList.toggle("code-task", code);
+    // the question appears word by word as the interviewer starts asking it
+    qel.innerHTML = code ? `<div class="fade-in">${esc(q.question)}</div>` : q.question.split(/(\s+)/).map((w, i) => (/^\s+$/.test(w) ? w : `<span class="w" style="--i:${i >> 1}">${esc(w)}</span>`)).join("");
     const pct = Math.round(((q.topic_number - 1) / q.topic_count) * 100);
     $("#prog").style.width = `${pct}%`;
     $("#progtext").textContent = `Topic ${q.topic_number} of ${q.topic_count} · ${q.topic}`;
@@ -1100,7 +1122,7 @@ async function reportView(id) {
     ${row.status === "failed" ? `<div class="card" style="border-color:#f5c2c2"><h3>Scoring didn't finish</h3><p class="muted">${esc(res.error || "")}. Your transcript is below.</p></div>` : `
     <div class="card report-head">
       <div class="ring-score"><svg width="132" height="132"><circle cx="66" cy="66" r="56" stroke="#eceef6" stroke-width="12" fill="none"/>
-        <circle cx="66" cy="66" r="56" stroke="${color}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - score / 100)}"/></svg>
+        <circle class="arc" style="--c:${C}" cx="66" cy="66" r="56" stroke="${color}" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - score / 100)}"/></svg>
         <div class="val"><div><b>${score}</b><span>out of 100</span></div></div></div>
       <div>
         <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:6px">${modeBadge(row.mode, row.preset)}<span class="faint">${fmtDate(row.created_at)} · ${turns.length} questions</span></div>
